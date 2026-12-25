@@ -79,6 +79,13 @@ function broadcastActiveCwd(cwd: string, chatId: string | null): void {
   }).catch(() => {})
 }
 
+let folderWriteChain: Promise<void> = Promise.resolve()
+function withFolderWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = folderWriteChain.then(fn, fn)
+  folderWriteChain = next.then(() => undefined, () => undefined)
+  return next
+}
+
 function broadcastFolders(store: Awaited<ReturnType<typeof loadFolderStore>>): void {
   void chrome.runtime.sendMessage({ type: 'FOLDERS_UPDATED', store }).catch(() => {})
   void chrome.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
@@ -125,17 +132,19 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         sendResponse(await loadFolderStore())
         return
       case 'SAVE_FOLDERS': {
-        const saved = await saveFolderStore(msg.store)
+        const saved = await withFolderWriteLock(() => saveFolderStore(msg.store))
         broadcastFolders(saved)
         sendResponse(saved)
         return
       }
       case 'ASSIGN_CHAT': {
-        const cur = await loadFolderStore()
-        const saved = await saveFolderStore(assignChatToFolder(cur, msg.chatId, msg.folderId, {
-          title: msg.title,
-          url: msg.url,
-        }))
+        const saved = await withFolderWriteLock(async () => {
+          const cur = await loadFolderStore()
+          return saveFolderStore(assignChatToFolder(cur, msg.chatId, msg.folderId, {
+            title: msg.title,
+            url: msg.url,
+          }))
+        })
         const enableLearn = isLearnEnabledForChat(saved, msg.chatId)
         const boundCwd = findBoundCwdForChat(saved, msg.chatId)
         const patch: Partial<BridgeSettings> = { activeEnableLearn: enableLearn }
@@ -162,11 +171,13 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         return
       }
       case 'LOCK_CHAT_MODE': {
-        const cur = await loadFolderStore()
-        const saved = await saveFolderStore(setChatLockedMode(cur, msg.chatId, msg.mode, {
-          title: msg.title,
-          url: msg.url,
-        }))
+        const saved = await withFolderWriteLock(async () => {
+          const cur = await loadFolderStore()
+          return saveFolderStore(setChatLockedMode(cur, msg.chatId, msg.mode, {
+            title: msg.title,
+            url: msg.url,
+          }))
+        })
         broadcastFolders(saved)
         sendResponse({ ok: true, mode: msg.mode })
         return
@@ -204,32 +215,6 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       case 'API_REQUEST':
         sendResponse(await proxyApi(msg.path, msg.method ?? 'GET', msg.body))
         return
-      case 'BEFORE_TURN': {
-        const s = await getSettings()
-        if (!s.activeEnableLearn || !s.cwd) {
-          sendResponse({ ok: true, ctx: '', contextBlock: '', indexHash: '', skipped: true })
-          return
-        }
-        const effectiveMode = msg.mode === 'sys' || msg.mode === 'deep' ? msg.mode : s.mode
-        const res = await proxyApi('/api/learn-memory/before-turn', 'POST', {
-          cwd: s.cwd,
-          mode: effectiveMode,
-          userInput: msg.userInput,
-          ...(msg.chatId ? { chatId: msg.chatId } : {}),
-          ...(msg.lastIndexHash ? { lastIndexHash: msg.lastIndexHash } : {}),
-        }, 400)
-        const data = (res.data ?? {}) as { ctx?: string; contextBlock?: string; indexHash?: string }
-        const ctx = typeof data.ctx === 'string'
-          ? data.ctx
-          : (typeof data.contextBlock === 'string' ? data.contextBlock : '')
-        sendResponse({
-          ok: res.ok,
-          ctx,
-          contextBlock: ctx,
-          indexHash: typeof data.indexHash === 'string' ? data.indexHash : '',
-        })
-        return
-      }
       case 'SYNC_ACTIVE': {
         const s = await getSettings()
         const cwd = msg.cwd?.trim() || s.cwd
@@ -258,22 +243,6 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         } finally {
           clearTimeout(timer)
         }
-        return
-      }
-      case 'LOOKUP': {
-        const s = await getSettings()
-        if (!s.cwd) { sendResponse({ ok: false, dataBlock: '', summary: '未配置项目' }); return }
-        const res = await proxyApi('/api/learn-memory/lookup', 'POST', {
-          cwd: s.cwd,
-          ids: msg.ids,
-          ...(msg.query ? { query: msg.query } : {}),
-        }, 1500)
-        const data = (res.data ?? {}) as { dataBlock?: string; summary?: string }
-        sendResponse({
-          ok: res.ok,
-          dataBlock: typeof data.dataBlock === 'string' ? data.dataBlock : '',
-          summary: typeof data.summary === 'string' ? data.summary : '',
-        })
         return
       }
       case 'AFTER_TURN': {

@@ -1,27 +1,46 @@
-# Gemini Learn Bridge
+# Gemini Learn Bridge (`gemini-learning-tools` v2.0.0)
 
-A **zero-injection** Chrome Manifest V3 extension + two minimal MCP tools that turn `gemini.google.com` into a local-first learning workspace with:
+> 零提示词注入、零额外 API Key，直接复用 **Gemini 网页端额度** 的 Chrome MV3 学习增强扩展 + 极简 MCP 工具。
+
+A **zero-injection** Chrome Manifest V3 extension + three minimal MCP tools that turn `gemini.google.com` into a local-first learning workspace — leveraging your existing Gemini web quota with no extra LLM API billing.
+
+## ✨ What's New in v2.0.0
+
+See [CHANGELOG.md](CHANGELOG.md) for full details (中文二版说明):
+
+- **Shared per-project `LEARNER_PROFILE.md`** via `learn_get_active` & new `learn_update_profile` MCP tool (keeps user comprehension level, preferences, and weak prerequisites shared across every chat in a subject)
+- **Built-in `chem` SVG molecular renderer** (`src/chemRenderer.ts`) — replaces Gemini `<code-block>` wrappers with textbook-style dark SVG cards
+- **Hover-to-copy LaTeX math** (`src/mathCopy.ts`) — highlights the widest block formula container in soft blue with an inner right-aligned `复制公式` pill
+- **Upgraded ask cards & on-demand quizzing** — vertical `A/B/C/D` cards replacing outer `<code-block>` chrome, **`我明白，跳过`** button, and a subtle **`考考我`** pill on the latest completed reply
+- **Native-feeling borderless sidebar folders** — full-width `36px` / `14px` pill rows matching Gemini Web, instant SPA switching (zero full-page reloads), 0ms active highlight sync, and race-free auto-assignment
+- **Exact turn jump & highlight** (`src/jumpToEvidence.ts`) — clicking `跳转原对话` smoothly scrolls to and flashes the matching message bubble
+- **Cleaner `Deep / Sys` scoping** — only appears on blank `/app` chats started from a learning folder `+` or a context fork (never on `/skills`, `/gems`, or plain chats)
+- **Gray placeholder node selection fix** & **codebase cleanup** (removed legacy `src/sidepanel/`, dead `BEFORE_TURN`/`LOOKUP` handlers, extracted `sidebarFolders.css` and `jumpToEvidence.ts`)
+
+## Core Features
 
 - **Left-sidebar conversation folders** (create, rename, delete, collapse, hide categorized chats, sort newest-first, auto-fold beyond 6 items, hover remove button, JSON backup export/import)
 - **Per-folder `enableLearn` toggle** (plain chat folders stay completely isolated from learning state & graphs)
-- **Direct `+` new-chat button per folder** (delayed `/app → /app/<chatId>` auto-assignment with anti-misbind protection)
-- **Per-conversation locked `Deep / Sys` mode** (single pill next to the composer toolbar on blank chats; locks permanently on the first message)
+- **Direct `+` new-chat button per folder** (delayed `/app → /app/<chatId>` auto-assignment with serial write lock & anti-misbind protection)
+- **Per-conversation locked `Deep / Sys` mode** (single pill on learning blank chats; locks permanently on the first message)
 - **Borderless in-page Shadow DOM right drawer** (pushes page width cleanly without Chrome Side Panel's outer border, draggable `280–560px`, lazy-mounted React + Canvas 2D graph, **`Left Alt`** / `Alt+G` / `Esc` toggle)
-- **Node provenance & Context Fork** (click any graph node to browse source snippets and fork a fragment into a new chat via local `pending_fork.md`)
-- **Zero prompt injection & zero extra API keys** (all state flows through `_learn_harness_active.json` + two MCP tools called directly by Gemini)
+- **Node provenance & Context Fork** (click any graph node to inspect source snippets, jump to the exact bubble, or fork context via `pending_fork.md`)
+- **Zero prompt injection & zero extra API keys** (all state flows through `_learn_harness_active.json`, `LEARNER_PROFILE.md`, and 3 lightweight MCP tools)
 
 ## Architecture
 
 ```text
-gemini.google.com (Chrome MV3 extension)
+gemini.google.com (Chrome MV3 extension v2.0.0)
   ├── Zero text modification in chat input / bubbles
+  ├── Renders ask cards (+ skip), chem SVG structures, hover-to-copy LaTeX, `考考我` pill
   ├── Writes local pointer: <workspaceRoot>/_learn_harness_active.json
   ├── Writes optional fork fragment: <subproject>/_learn_harness/pending_fork.md
   └── Talks to local HTTP bridge (http://127.0.0.1:17321/api/learn-memory/*)
 
-Your existing MCP server (+ 2 tools from mcp-tools/learn-mcp-tools.mjs)
-  ├── learn_get_active    ── reads active pointer, graph nodes, misconceptions, pending_fork.md
-  └── learn_update_graph  ── posts structured patches to local bridge (zero extra LLM API key)
+Your existing MCP server (+ 3 tools from mcp-tools/learn-mcp-tools.mjs)
+  ├── learn_get_active     ── reads active pointer, graph nodes, misconceptions, pending_fork.md, LEARNER_PROFILE.md
+  ├── learn_update_profile ── appends/updates shared <subproject>/LEARNER_PROFILE.md
+  └── learn_update_graph   ── posts structured patches to local bridge (zero extra LLM API key)
 ```
 
 ## Quick Start
@@ -39,9 +58,9 @@ Then in Chrome:
 2. Enable **Developer mode**
 3. Click **Load unpacked** and select the generated `dist/` folder
 
-### 2. Add the 2 MCP tools to your local MCP server
+### 2. Add the Learn Harness MCP tools to your local MCP server
 
-Copy [mcp-tools/learn-mcp-tools.mjs](mcp-tools/learn-mcp-tools.mjs) into your existing `@modelcontextprotocol/sdk` MCP server (Zod v4 compatible) and register **only** these two tools:
+Copy [mcp-tools/learn-mcp-tools.mjs](mcp-tools/learn-mcp-tools.mjs) into your existing `@modelcontextprotocol/sdk` MCP server (Zod v4 compatible):
 
 ```js
 import { registerLearnHarnessTools } from './learn-mcp-tools.mjs'
@@ -52,23 +71,28 @@ registerLearnHarnessTools(server, z, {
 })
 ```
 
-Restart your MCP server, then reconnect/refresh the MCP app inside Gemini web settings so Gemini discovers `learn_get_active` and `learn_update_graph`.
+Restart your MCP server, then reconnect/refresh the MCP app inside Gemini web settings so Gemini discovers `learn_get_active`, `learn_update_profile`, and `learn_update_graph`.
 
-### 3. Add a short note in Gemini "Saved Info" (optional)
+### 3. Recommended 3-layer Gemini setup (Saved Info + Skill + MCP)
 
-Gemini accepts a concise natural-language note better than long system rules:
-
+**Saved Info (keep short):**
 ```text
-我用本地工具 learn_get_active 和 learn_update_graph 记录各科学习进度。讨论学习问题时请先读取当前学科、模式（deep 或 sys）和已有节点，在有新知识点或误区时把简短核心概念（2-8个中文字）同步回去；如果是普通闲聊（active 为 false）就不用记录。
+我使用本地 MCP 的 learn_get_active、learn_update_profile 和 learn_update_graph 记录各科学习进度。开始学习、概念或解题对话时先调用 learn_get_active 读取当前学科、模式（deep 或 sys）和 LEARNER_PROFILE.md；若 active 为 false，按普通闲聊处理。
 ```
+
+**Skill (Socratic tutoring & quiz cadence):**
+- Diagnose the stuck point before giving hints; don't dump full answers immediately.
+- Don't quiz on every turn — wait until a learning stage ends or when the user clicks **`考考我`**.
+- Ask 1 core question at a time via a JSON code block: `{"question":"...","options":["...","..."]}` (renders as vertical `A/B/C/D` card with **`我明白，跳过`**).
+- Apply strict mastery grading (`exposed` / `familiar` / `mastered` / `fading`) and log recurring learning preferences/blind spots via `learn_update_profile`.
 
 ## Usage
 
 - **Toggle right drawer**: Tap **Left `Alt`** (or press `Alt+G`, click the thin right-edge handle, or click the extension icon). Press `Esc` to close.
-- **Create a subject folder**: Click **`＋`** in the left sidebar's `学习分类` header, keep `启用学习节点与图谱` checked, and bind a local subproject path (e.g. `D:\learning\01-math`).
+- **Create a subject folder**: Click **`＋`** in the left sidebar's `学习分类` header, keep `启用学习节点与图谱` checked, and bind a local subproject path.
 - **Start a new chat inside a folder**: Click the **`+`** button on that folder row. Choose **`Deep`** or **`Sys`** on the right side of the blank composer — the mode locks permanently after your first message.
-- **Plain chat folder**: Uncheck `启用学习节点与图谱` when creating/editing a folder (e.g. casual chat). The drawer auto-collapses and writes `{ "active": false }`.
-- **Node provenance & fork**: Click any node in the Canvas graph to inspect its `来源片段` and click **`继承此片段开新对话`** to hand off context via `pending_fork.md`.
+- **Copy LaTeX formulas**: Hover over any inline or block math formula and click **`复制公式`** inside the blue-highlighted box.
+- **Render chemical structures**: Output a ```` ```chem ```` JSON block (`atoms` / `bonds` / `hideCarbon` / `charge` / `wedge` / `hashed`) to render a dark SVG card.
 - **Mastery colors**:
   - Orange: `exposed`
   - Blue: `familiar`
@@ -96,7 +120,7 @@ The extension expects a local server at `http://127.0.0.1:17321` (configurable i
 
 This repository intentionally contains **only**:
 - the Chrome MV3 extension (`src/`, `manifest.json`, `scripts/build.mjs`), and
-- the standalone 2-tool MCP helper (`mcp-tools/learn-mcp-tools.mjs`).
+- the standalone Learn Harness MCP helper (`mcp-tools/learn-mcp-tools.mjs`).
 
 No personal data, API keys, credentials, or unrelated MCP tools are included.
 

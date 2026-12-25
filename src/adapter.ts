@@ -6,6 +6,12 @@ const STOP_RE = /stop|停止|中止/i
 const SEND_RE = /send|submit|发送|提交/i
 const ATTACH_RE = /attach|upload|add files|open upload|上传|添加|附件/i
 const CHAT_ID_RE = /(?:\/u\/\d+)?\/app\/([a-zA-Z0-9_-]{4,})/
+const BLANK_APP_PATH_RE = /^(?:\/u\/\d+)?\/app\/?$/
+
+/** True only on the blank new-chat page (`/app` or `/u/0/app`), never on `/skills`, `/gems`, etc. */
+export function isBlankAppPath(pathname: string = location.pathname): boolean {
+  return BLANK_APP_PATH_RE.test(pathname)
+}
 
 export interface AskPayload { question: string; options: string[] }
 
@@ -40,6 +46,35 @@ export function extractChatId(urlOrPath: string = location.pathname): string | n
   } catch {
     return null
   }
+}
+
+/**
+ * Shared SPA-first conversation switcher used by both sidebar folders and drawer provenance jumps.
+ * Avoids full page reloads whenever possible.
+ */
+export function navigateToGeminiChat(url: string, knownId?: string): void {
+  const id = knownId || extractChatId(url)
+  if (id) {
+    const sidebarLinks = document.querySelectorAll<HTMLAnchorElement>(
+      'nav a[href*="/app/"], aside a[href*="/app/"], bard-sidenav a[href*="/app/"], side-navigation-content a[href*="/app/"]',
+    )
+    for (const a of sidebarLinks) {
+      if (a.closest('#lh-folders-root')) continue
+      if (extractChatId(a.getAttribute('href') ?? '') === id) { a.click(); return }
+    }
+    const fallback = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="/app/"]'))
+      .find(a => !a.closest('#lh-folders-root') && extractChatId(a.getAttribute('href') ?? '') === id)
+    if (fallback) { fallback.click(); return }
+
+    const userPrefix = /^(\/u\/\d+)\//.exec(location.pathname)?.[1] ?? ''
+    const nextPath = `${userPrefix}/app/${id}`
+    if (location.pathname !== nextPath) {
+      window.history.pushState(null, '', nextPath)
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }))
+    }
+    return
+  }
+  if (url && location.href !== url) window.location.href = url
 }
 
 export function findInput(): HTMLElement | null {
@@ -104,11 +139,98 @@ export function readLatestTurn(): { userInput: string; assistantReply: string } 
   return { userInput, assistantReply }
 }
 
-/** Upgrade `lh-ask` / `{"question":...,"options":[...]}` JSON code blocks into dark clickable cards. */
+const ASK_STYLE_ID = 'lh-ask-card-style'
+const ASK_CARD_CSS = `
+.lh-ask-card {
+  margin: 10px 0; padding: 14px 16px; border-radius: 14px;
+  background: #17191d; border: 1px solid rgba(255,255,255,0.10);
+  box-shadow: 0 2px 10px rgba(0,0,0,0.22);
+  color: #e3e3e3;
+  font: 14px/1.5 "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  box-sizing: border-box;
+}
+.lh-ask-q {
+  margin: 0 0 12px; font-size: 14.5px; font-weight: 500; line-height: 1.55; color: #f1f3f4;
+}
+.lh-ask-opts {
+  display: flex; flex-direction: column; gap: 8px;
+}
+.lh-ask-opt {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; box-sizing: border-box;
+  padding: 10px 12px; border-radius: 10px; text-align: left;
+  border: 1px solid rgba(255,255,255,0.09);
+  background: rgba(255,255,255,0.035); color: #e3e3e3;
+  font: inherit; font-size: 13.5px; line-height: 1.48; cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.lh-ask-opt:hover:not(:disabled) {
+  background: rgba(138,180,248,0.12); border-color: rgba(138,180,248,0.45); color: #ffffff;
+}
+.lh-ask-opt:disabled { cursor: default; opacity: 0.62; }
+.lh-ask-opt.lh-selected {
+  opacity: 1 !important;
+  background: rgba(138,180,248,0.18); border-color: rgba(138,180,248,0.68); color: #ffffff;
+}
+.lh-ask-key {
+  flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 600; color: #9aa0a6; background: rgba(255,255,255,0.07);
+  transition: background 140ms ease, color 140ms ease;
+}
+.lh-ask-opt:hover:not(:disabled) .lh-ask-key,
+.lh-ask-opt.lh-selected .lh-ask-key {
+  background: #8ab4f8; color: #0f172a;
+}
+.lh-ask-text { flex: 1 1 auto; min-width: 0; white-space: normal; word-break: break-word; }
+.lh-ask-footer {
+  display: flex; justify-content: flex-end; margin-top: 10px;
+}
+.lh-ask-skip {
+  padding: 5px 11px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.12);
+  background: transparent; color: #9aa0a6;
+  font: inherit; font-size: 12px; cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.lh-ask-skip:hover:not(:disabled) {
+  background: rgba(255,255,255,0.07); color: #e3e3e3; border-color: rgba(255,255,255,0.24);
+}
+.lh-ask-skip:disabled { cursor: default; opacity: 0.5; }
+.lh-ask-skip.lh-selected {
+  opacity: 1 !important; color: #d3e3fd; border-color: rgba(138,180,248,0.45);
+  background: rgba(138,180,248,0.12);
+}
+#lh-quiz-btn-wrap {
+  display: flex; justify-content: flex-end; margin: 8px 0 4px;
+}
+#lh-quiz-btn {
+  padding: 4px 11px; border-radius: 999px;
+  border: 1px solid rgba(138,180,248,0.30);
+  background: rgba(138,180,248,0.08); color: #93c5fd;
+  font: 12px/1.35 "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  cursor: pointer; transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+#lh-quiz-btn:hover {
+  background: rgba(138,180,248,0.18); border-color: rgba(138,180,248,0.55); color: #ffffff;
+}
+`
+
+function ensureAskCardStyle(): void {
+  if (document.getElementById(ASK_STYLE_ID)) return
+  const style = document.createElement('style')
+  style.id = ASK_STYLE_ID
+  style.textContent = ASK_CARD_CSS
+  document.documentElement.appendChild(style)
+}
+
+/** Upgrade `lh-ask` / `{"question":...,"options":[...]}` JSON code blocks into native-looking vertical option cards. */
 export function upgradeAskCards(onPick: (option: string) => void): void {
   const candidates = document.querySelectorAll<HTMLElement>('pre code, code.language-lh-ask, pre')
   for (const el of candidates) {
-    const host = el.closest('pre') ?? el
+    // Replace the entire Gemini <code-block> wrapper (including JSON / Tree / copy header bar).
+    const host = (el.closest('code-block, .code-block') as HTMLElement | null)
+      ?? el.closest('pre')
+      ?? el
     if (host.dataset.lhAsk === '1' || host.closest('#lh-folders-root')) continue
     const raw = (el.textContent ?? '').trim().replace(/^\s*\{\s*"question"/, '{"question"')
     if (!raw.startsWith('{"question":') && !el.classList.contains('language-lh-ask')) continue
@@ -118,23 +240,97 @@ export function upgradeAskCards(onPick: (option: string) => void): void {
       if (typeof obj.question !== 'string' || !Array.isArray(obj.options)) continue
       const options = obj.options.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
       if (options.length === 0) continue
+      ensureAskCardStyle()
       host.dataset.lhAsk = '1'
       const card = document.createElement('div')
-      card.style.cssText = 'padding:12px 14px;border:1px solid rgba(96,165,250,.35);border-radius:10px;background:#161922;color:#e6e8eb;font:13px/1.5 system-ui,sans-serif;'
+      card.className = 'lh-ask-card'
+      card.dataset.lhAsk = '1'
       const title = document.createElement('div')
+      title.className = 'lh-ask-q'
       title.textContent = obj.question
-      title.style.cssText = 'margin-bottom:8px;font-weight:500;color:#f8fafc;'
       card.appendChild(title)
-      const row = document.createElement('div')
-      row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;'
-      for (const opt of options) {
+      const list = document.createElement('div')
+      list.className = 'lh-ask-opts'
+      const buttons: HTMLButtonElement[] = []
+      options.forEach((opt, idx) => {
         const btn = document.createElement('button')
-        btn.type = 'button'; btn.textContent = opt
-        btn.style.cssText = 'padding:5px 10px;border:1px solid rgba(255,255,255,.16);border-radius:7px;background:rgba(255,255,255,.06);color:#e6e8eb;cursor:pointer;font:12px system-ui,sans-serif;'
-        btn.onclick = () => { onPick(opt) }
-        row.appendChild(btn)
+        btn.type = 'button'
+        btn.className = 'lh-ask-opt'
+        const key = document.createElement('span')
+        key.className = 'lh-ask-key'
+        key.textContent = String.fromCharCode(65 + idx)
+        const text = document.createElement('span')
+        text.className = 'lh-ask-text'
+        text.textContent = opt
+        btn.append(key, text)
+        btn.onclick = () => {
+          for (const b of buttons) b.disabled = true
+          btn.classList.add('lh-selected')
+          onPick(opt)
+        }
+        buttons.push(btn)
+        list.appendChild(btn)
+      })
+      card.appendChild(list)
+      const footer = document.createElement('div')
+      footer.className = 'lh-ask-footer'
+      const skipBtn = document.createElement('button')
+      skipBtn.type = 'button'
+      skipBtn.className = 'lh-ask-skip'
+      skipBtn.textContent = '我明白，跳过'
+      skipBtn.onclick = () => {
+        for (const b of buttons) b.disabled = true
+        skipBtn.disabled = true
+        skipBtn.classList.add('lh-selected')
+        onPick('我明白，跳过这题，继续下一步')
       }
-      card.appendChild(row); host.replaceWith(card)
+      buttons.push(skipBtn)
+      footer.appendChild(skipBtn)
+      card.appendChild(footer)
+      host.replaceWith(card)
     } catch { continue }
+  }
+}
+
+/**
+ * Keep a single subtle `考考我` pill at the bottom of the latest completed model response
+ * so users can trigger a stage-end quiz on demand instead of being quizzed every turn.
+ */
+export function syncQuizButton(enabled: boolean, onQuiz: () => void): void {
+  const existingWrap = document.getElementById('lh-quiz-btn-wrap')
+  if (!enabled || isGenerating()) {
+    existingWrap?.remove()
+    return
+  }
+  const responses = document.querySelectorAll<HTMLElement>('model-response, [data-message-author-role="model"]')
+  const lastResp = responses[responses.length - 1]
+  if (!lastResp || !(lastResp.innerText || lastResp.textContent || '').trim()) {
+    existingWrap?.remove()
+    return
+  }
+  // Avoid duplicating if the latest response is already showing an active ask card.
+  if (lastResp.querySelector('.lh-ask-card')) {
+    existingWrap?.remove()
+    return
+  }
+  ensureAskCardStyle()
+  let wrap = existingWrap
+  if (!wrap) {
+    wrap = document.createElement('div')
+    wrap.id = 'lh-quiz-btn-wrap'
+    const btn = document.createElement('button')
+    btn.id = 'lh-quiz-btn'
+    btn.type = 'button'
+    btn.textContent = '考考我'
+    btn.title = '围绕刚才学完的内容统一出题检测盲区'
+    btn.onclick = (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      onQuiz()
+    }
+    wrap.appendChild(btn)
+  }
+  if (wrap.parentElement !== lastResp) {
+    lastResp.appendChild(wrap)
   }
 }

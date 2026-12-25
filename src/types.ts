@@ -41,7 +41,6 @@ export type BridgeMessage =
   | { type: 'GET_SETTINGS' }
   | { type: 'SAVE_SETTINGS'; patch: Partial<BridgeSettings> }
   | { type: 'API_REQUEST'; path: string; method?: 'GET' | 'POST'; body?: Record<string, unknown> }
-  | { type: 'BEFORE_TURN'; userInput: string; mode?: LearnMode; chatId?: string; lastIndexHash?: string }
   | {
     type: 'AFTER_TURN'
     userInput: string
@@ -53,7 +52,6 @@ export type BridgeMessage =
   }
   | { type: 'SYNC_ACTIVE'; enabled: boolean; cwd?: string; chatId?: string; mode?: LearnMode; hasPendingFork?: boolean }
   | { type: 'CLEAR_PENDING_FORK'; cwd?: string }
-  | { type: 'LOOKUP'; ids: string[]; query?: string }
   | { type: 'FILL_INPUT'; text: string; submit?: boolean }
   | { type: 'SET_CLEAN_UI'; enabled: boolean }
   | { type: 'TOGGLE_DRAWER' }

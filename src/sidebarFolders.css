@@ -1,0 +1,103 @@
+#lh-folders-root {
+  display: block; width: 100%; max-width: 100%; min-width: 0; overflow: hidden;
+  margin: 0 0 8px; padding: 0 0 8px;
+  border: 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+  background: transparent; color: #e3e3e3;
+  font: 14px/1.4 "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  box-sizing: border-box;
+}
+#lh-folders-root.lh-hidden { display: none !important; }
+.lh-f-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  padding: 2px 12px 6px; color: #9aa0a6; font-size: 12px; font-weight: 500;
+}
+.lh-f-head-actions { display: inline-flex; gap: 2px; }
+.lh-f-icon {
+  border: 0; background: transparent; color: #9aa0a6; cursor: pointer;
+  border-radius: 999px; padding: 2px 6px; font: inherit; font-size: 12px; line-height: 1.25;
+}
+.lh-f-icon:hover { background: rgba(255,255,255,0.08); color: #f8fafc; }
+.lh-f-pending {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  margin: 0 12px 6px; padding: 5px 10px; border-radius: 8px;
+  background: rgba(96,165,250,0.14); border: 1px solid rgba(96,165,250,0.3);
+  color: #bfdbfe; font-size: 12px;
+}
+.lh-f-quick {
+  width: calc(100% - 24px); margin: 0 12px 6px; padding: 5px 10px; text-align: left;
+  border: 1px dashed rgba(255,255,255,0.14); border-radius: 999px;
+  background: transparent; color: #c4c7c5; font: inherit; font-size: 12px; cursor: pointer;
+}
+.lh-f-quick:hover { background: rgba(255,255,255,0.06); color: #f8fafc; }
+.lh-f-item { margin-bottom: 2px; }
+.lh-f-row {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%; height: 34px; padding: 0 12px; box-sizing: border-box;
+  border-radius: 999px; cursor: pointer; user-select: none;
+}
+.lh-f-row:hover { background: rgba(255,255,255,0.06); }
+.lh-f-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: #60a5fa; }
+.lh-f-dot-plain { background: #6b7280 !important; opacity: 0.72; }
+.lh-f-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: #e3e3e3; }
+.lh-f-badge { font-size: 10.5px; color: #8ab4f8; opacity: 0.85; flex: none; }
+.lh-f-count { font-size: 11px; color: #8e918f; flex: none; }
+.lh-f-row-ops { display: none; gap: 1px; flex: none; }
+.lh-f-row:hover .lh-f-row-ops { display: inline-flex; }
+.lh-f-chats { padding: 0; display: flex; flex-direction: column; gap: 0; }
+.lh-f-chat {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: 100%; height: 36px; line-height: 36px; padding: 0 12px; box-sizing: border-box;
+  border-radius: 999px; color: #c4c7c5; text-decoration: none; font-size: 14px; cursor: pointer;
+  overflow: hidden; white-space: nowrap;
+}
+.lh-f-chat:hover { background: rgba(255,255,255,0.06); color: #f8fafc; }
+.lh-f-chat.lh-active { background: rgba(138,180,248,0.16); color: #d3e3fd; }
+.lh-f-chat-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lh-f-chat-rm {
+  display: none; border: 0; background: transparent; color: #9aa0a6;
+  cursor: pointer; border-radius: 999px; padding: 0 5px; height: 22px; line-height: 22px;
+  font-size: 13px; flex: none;
+}
+.lh-f-chat:hover .lh-f-chat-rm { display: inline-flex; align-items: center; justify-content: center; }
+.lh-f-chat-rm:hover { background: rgba(248,113,113,0.22); color: #fca5a5; }
+.lh-f-more {
+  width: 100%; height: 30px; line-height: 30px; padding: 0 12px; box-sizing: border-box;
+  border: 0; border-radius: 999px; background: transparent; color: #8ab4f8;
+  font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.lh-f-more:hover { background: rgba(255,255,255,0.05); }
+a[href*="/app/"][data-lh-hist="1"] { position: relative !important; }
+.lh-f-assign-btn {
+  display: none; position: absolute; right: 34px; top: 50%; transform: translateY(-50%);
+  z-index: 5; border: 1px solid rgba(255,255,255,0.12); background: #2b2d30; color: #e3e3e3;
+  border-radius: 6px; padding: 2px 6px; font-size: 10.5px; line-height: 1.3;
+  cursor: pointer; white-space: nowrap; box-shadow: -6px 0 10px rgba(30,31,32,0.85);
+}
+.lh-f-assign-btn:hover { background: rgba(96,165,250,0.32); border-color: rgba(96,165,250,0.5); color: #fff; }
+a[href*="/app/"]:hover .lh-f-assign-btn, [data-lh-hist="1"]:hover .lh-f-assign-btn { display: inline-block; }
+.lh-hist-hidden { display: none !important; }
+#lh-folder-popup {
+  position: fixed; z-index: 2147483642; min-width: 200px; max-width: 260px;
+  padding: 8px; border: 1px solid rgba(255,255,255,0.14); border-radius: 10px;
+  background: #1a1c22; color: #e6e8eb; box-shadow: 0 10px 28px rgba(0,0,0,0.52);
+  font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+}
+.lh-p-item {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 8px; border: 0; border-radius: 6px; background: transparent;
+  color: #e6e8eb; cursor: pointer; text-align: left; font: inherit;
+}
+.lh-p-item:hover { background: rgba(255,255,255,0.08); }
+.lh-p-sep { height: 1px; background: rgba(255,255,255,0.08); margin: 4px 0; }
+.lh-p-input {
+  width: 100%; box-sizing: border-box; margin: 4px 0 6px; padding: 5px 7px;
+  border: 1px solid rgba(255,255,255,0.14); border-radius: 6px;
+  background: #0f1115; color: #e6e8eb; font: inherit; font-size: 11px; outline: none;
+}
+.lh-p-check { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; font-size: 11.5px; color: #cbd5e1; cursor: pointer; }
+.lh-p-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
+.lh-p-btn {
+  padding: 4px 9px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.14);
+  background: rgba(255,255,255,0.06); color: #e6e8eb; font: inherit; font-size: 11px; cursor: pointer;
+}
+.lh-p-btn-primary { background: rgba(59,130,246,0.34); border-color: rgba(96,165,250,0.55); color: #fff; }

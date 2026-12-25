@@ -5,9 +5,10 @@
  * - Direct `+` new-chat button per folder with delayed `/app -> /app/<id>` binding
  * - Strict anti-misbind guard (never hijacks existing history clicks)
  */
-import { extractChatId } from './adapter.ts'
+import { extractChatId, navigateToGeminiChat } from './adapter.ts'
 import { createFolderId, findFolderOfChat } from './folders.ts'
 import type { ChatFolder, FolderStore } from './folders.ts'
+import folderCss from './sidebarFolders.css'
 
 const STYLE_ID = 'lh-folders-style'
 const ROOT_ID = 'lh-folders-root'
@@ -16,116 +17,11 @@ const PENDING_KEY = 'lh_pending_new_chat_folder'
 const KNOWN_CHATS_KEY = 'lh_known_chats_snapshot'
 const MIN_SIDEBAR_WIDTH = 200
 
-const FOLDER_CSS = `
-#${ROOT_ID} {
-  display: block; width: calc(100% - 16px); max-width: calc(100% - 16px); min-width: 0; overflow: hidden;
-  margin: 6px 8px 8px; padding: 6px 6px 4px;
-  border: 1px solid rgba(255,255,255,0.08); border-radius: 10px;
-  background: rgba(255,255,255,0.03); color: #e3e3e3;
-  font: 12px/1.4 "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
-  box-sizing: border-box;
-}
-#${ROOT_ID}.lh-hidden { display: none !important; }
-.lh-f-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 4px;
-  padding: 0 2px 4px; color: #9aa0a6; font-size: 11px; font-weight: 500;
-}
-.lh-f-head-actions { display: inline-flex; gap: 2px; }
-.lh-f-icon {
-  border: 0; background: transparent; color: #9aa0a6; cursor: pointer;
-  border-radius: 5px; padding: 2px 5px; font: inherit; font-size: 11px; line-height: 1.2;
-}
-.lh-f-icon:hover { background: rgba(255,255,255,0.08); color: #f8fafc; }
-.lh-f-pending {
-  display: flex; align-items: center; justify-content: space-between; gap: 4px;
-  margin: 0 0 5px; padding: 4px 7px; border-radius: 6px;
-  background: rgba(96,165,250,0.14); border: 1px solid rgba(96,165,250,0.3);
-  color: #bfdbfe; font-size: 11px;
-}
-.lh-f-quick {
-  width: 100%; margin: 0 0 5px; padding: 4px 8px; text-align: left;
-  border: 1px dashed rgba(255,255,255,0.14); border-radius: 7px;
-  background: transparent; color: #c4c7c5; font: inherit; font-size: 11px; cursor: pointer;
-}
-.lh-f-quick:hover { background: rgba(255,255,255,0.06); color: #f8fafc; }
-.lh-f-item { margin-bottom: 3px; }
-.lh-f-row {
-  display: flex; align-items: center; gap: 4px; padding: 4px 5px;
-  border-radius: 6px; cursor: pointer; user-select: none;
-}
-.lh-f-row:hover { background: rgba(255,255,255,0.06); }
-.lh-f-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: #60a5fa; }
-.lh-f-dot-plain { background: #6b7280 !important; opacity: 0.72; }
-.lh-f-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-.lh-f-badge { font-size: 10px; color: #8ab4f8; opacity: 0.85; flex: none; }
-.lh-f-count { font-size: 10px; color: #8e918f; flex: none; }
-.lh-f-row-ops { display: none; gap: 1px; flex: none; }
-.lh-f-row:hover .lh-f-row-ops { display: inline-flex; }
-.lh-f-chats { padding: 1px 0 3px 14px; display: flex; flex-direction: column; gap: 1px; }
-.lh-f-chat {
-  display: flex; align-items: center; justify-content: space-between; gap: 4px;
-  width: 100%; height: 26px; line-height: 26px; padding: 0 6px; box-sizing: border-box;
-  border-radius: 6px; color: #c4c7c5; text-decoration: none; font-size: 11.5px; cursor: pointer;
-  overflow: hidden; white-space: nowrap;
-}
-.lh-f-chat:hover { background: rgba(255,255,255,0.06); color: #f8fafc; }
-.lh-f-chat.lh-active { background: rgba(96,165,250,0.18); color: #f8fafc; }
-.lh-f-chat-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lh-f-chat-rm {
-  display: none; border: 0; background: transparent; color: #9aa0a6;
-  cursor: pointer; border-radius: 4px; padding: 0 4px; height: 20px; line-height: 20px;
-  font-size: 12px; flex: none;
-}
-.lh-f-chat:hover .lh-f-chat-rm { display: inline-flex; align-items: center; justify-content: center; }
-.lh-f-chat-rm:hover { background: rgba(248,113,113,0.22); color: #fca5a5; }
-.lh-f-more {
-  width: 100%; height: 24px; line-height: 24px; padding: 0 6px; box-sizing: border-box;
-  border: 0; border-radius: 6px; background: transparent; color: #8ab4f8;
-  font: inherit; font-size: 11px; text-align: left; cursor: pointer;
-}
-.lh-f-more:hover { background: rgba(255,255,255,0.05); }
-a[href*="/app/"][data-lh-hist="1"] { position: relative !important; }
-.lh-f-assign-btn {
-  display: none; position: absolute; right: 34px; top: 50%; transform: translateY(-50%);
-  z-index: 5; border: 1px solid rgba(255,255,255,0.12); background: #2b2d30; color: #e3e3e3;
-  border-radius: 6px; padding: 2px 6px; font-size: 10.5px; line-height: 1.3;
-  cursor: pointer; white-space: nowrap; box-shadow: -6px 0 10px rgba(30,31,32,0.85);
-}
-.lh-f-assign-btn:hover { background: rgba(96,165,250,0.32); border-color: rgba(96,165,250,0.5); color: #fff; }
-a[href*="/app/"]:hover .lh-f-assign-btn, [data-lh-hist="1"]:hover .lh-f-assign-btn { display: inline-block; }
-.lh-hist-hidden { display: none !important; }
-#${POPUP_ID} {
-  position: fixed; z-index: 2147483642; min-width: 200px; max-width: 260px;
-  padding: 8px; border: 1px solid rgba(255,255,255,0.14); border-radius: 10px;
-  background: #1a1c22; color: #e6e8eb; box-shadow: 0 10px 28px rgba(0,0,0,0.52);
-  font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
-}
-.lh-p-item {
-  width: 100%; display: flex; align-items: center; justify-content: space-between;
-  padding: 5px 8px; border: 0; border-radius: 6px; background: transparent;
-  color: #e6e8eb; cursor: pointer; text-align: left; font: inherit;
-}
-.lh-p-item:hover { background: rgba(255,255,255,0.08); }
-.lh-p-sep { height: 1px; background: rgba(255,255,255,0.08); margin: 4px 0; }
-.lh-p-input {
-  width: 100%; box-sizing: border-box; margin: 4px 0 6px; padding: 5px 7px;
-  border: 1px solid rgba(255,255,255,0.14); border-radius: 6px;
-  background: #0f1115; color: #e6e8eb; font: inherit; font-size: 11px; outline: none;
-}
-.lh-p-check { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; font-size: 11.5px; color: #cbd5e1; cursor: pointer; }
-.lh-p-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 4px; }
-.lh-p-btn {
-  padding: 4px 9px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.14);
-  background: rgba(255,255,255,0.06); color: #e6e8eb; font: inherit; font-size: 11px; cursor: pointer;
-}
-.lh-p-btn-primary { background: rgba(59,130,246,0.34); border-color: rgba(96,165,250,0.55); color: #fff; }
-`
-
 function ensureStyle(): void {
   if (document.getElementById(STYLE_ID)) return
   const style = document.createElement('style')
   style.id = STYLE_ID
-  style.textContent = FOLDER_CSS
+  style.textContent = folderCss
   document.documentElement.appendChild(style)
 }
 
@@ -152,16 +48,6 @@ function triggerNativeNewChat(): void {
   )
   if (btn && !btn.closest(`#${ROOT_ID}`)) { btn.click(); return }
   window.location.href = 'https://gemini.google.com/app'
-}
-
-function navigateToChat(url: string): void {
-  const id = extractChatId(url)
-  if (id) {
-    const existing = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="/app/"]'))
-      .find(a => !a.closest(`#${ROOT_ID}`) && extractChatId(a.getAttribute('href') ?? '') === id)
-    if (existing) { existing.click(); return }
-  }
-  window.location.href = url
 }
 
 function closePopup(): void {
@@ -222,6 +108,47 @@ export function createSidebarFolders(callbacks: {
   let pendingFolderId: string | null = readPendingFolderId()
   const expandedFolders = new Set<string>()
   const MAX_VISIBLE_CHATS = 6
+  let lastActiveChatId: string | null | undefined = undefined
+  let optimisticChatId: string | null = null
+  let optimisticTimer: number | undefined
+  let lastDecorateAt = 0
+
+  const getEffectiveActiveChatId = (routeChatId?: string | null): string | null => {
+    const actual = routeChatId !== undefined ? routeChatId : extractChatId(location.pathname)
+    return optimisticChatId ?? actual
+  }
+
+  const syncActiveHighlight = (chatId: string | null): void => {
+    const root = document.getElementById(ROOT_ID)
+    if (!root) return
+    const items = root.querySelectorAll<HTMLElement>('.lh-f-chat[data-lh-chat-id]')
+    for (const el of items) {
+      el.classList.toggle('lh-active', chatId !== null && el.dataset.lhChatId === chatId)
+    }
+    const quick = root.querySelector<HTMLButtonElement>('.lh-f-quick')
+    if (chatId) {
+      if (quick) {
+        const curFolder = findFolderOfChat(store, chatId)
+        quick.textContent = curFolder ? `已归入：${curFolder.name}（切换…）` : '将当前对话归入…'
+      } else {
+        render()
+      }
+    } else if (quick) {
+      render()
+    }
+    lastActiveChatId = chatId
+  }
+
+  const setOptimisticActive = (chatId: string): void => {
+    optimisticChatId = chatId
+    if (optimisticTimer !== undefined) clearTimeout(optimisticTimer)
+    optimisticTimer = window.setTimeout(() => {
+      optimisticChatId = null
+      optimisticTimer = undefined
+      syncActiveHighlight(extractChatId(location.pathname))
+    }, 3000)
+    syncActiveHighlight(chatId)
+  }
 
   const clearPending = (): void => {
     pendingFolderId = null
@@ -229,13 +156,16 @@ export function createSidebarFolders(callbacks: {
     render()
   }
 
-  // Anti-misbind guard: clicking an existing history chat immediately cancels any pending new-chat binding.
+  // Anti-misbind guard + instant optimistic blue highlight on native sidebar history clicks.
   document.addEventListener('click', (e) => {
-    if (!pendingFolderId) return
     const target = e.target as HTMLElement | null
     const link = target?.closest('a[href*="/app/"]') as HTMLAnchorElement | null
-    if (link && !link.closest(`#${ROOT_ID}`) && extractChatId(link.getAttribute('href') ?? '')) {
-      clearPending()
+    if (!link || link.closest(`#${ROOT_ID}`)) return
+    const clickedId = extractChatId(link.getAttribute('href') ?? '')
+    if (!clickedId) return
+    if (pendingFolderId) clearPending()
+    if (!target?.closest('.lh-f-assign-btn')) {
+      setOptimisticActive(clickedId)
     }
   }, true)
 
@@ -402,7 +332,8 @@ export function createSidebarFolders(callbacks: {
   const render = (): void => {
     const root = document.getElementById(ROOT_ID)
     if (!root) return
-    const activeChatId = extractChatId(location.pathname)
+    const activeChatId = getEffectiveActiveChatId()
+    lastActiveChatId = activeChatId
     root.innerHTML = ''
 
     const head = document.createElement('div'); head.className = 'lh-f-head'
@@ -509,9 +440,13 @@ export function createSidebarFolders(callbacks: {
           const meta = store.chatIndex[cid]
           const item = document.createElement('div')
           item.className = `lh-f-chat${cid === activeChatId ? ' lh-active' : ''}`
+          item.dataset.lhChatId = cid
           const t = document.createElement('span'); t.className = 'lh-f-chat-title'; t.textContent = meta?.title ?? cid
           item.title = meta?.title ?? cid
-          item.onclick = () => { navigateToChat(meta?.url ?? `https://gemini.google.com/app/${cid}`) }
+          item.onclick = () => {
+            setOptimisticActive(cid)
+            navigateToGeminiChat(meta?.url ?? `https://gemini.google.com/app/${cid}`, cid)
+          }
           const rm = document.createElement('button')
           rm.type = 'button'; rm.className = 'lh-f-chat-rm'; rm.title = '从当前分类移除'; rm.textContent = '×'
           rm.onclick = (e) => {
@@ -548,6 +483,13 @@ export function createSidebarFolders(callbacks: {
       decorateNativeHistoryItems()
     },
     handleRouteChange(chatId: string | null) {
+      if (optimisticChatId !== null && chatId === optimisticChatId) {
+        optimisticChatId = null
+        if (optimisticTimer !== undefined) { clearTimeout(optimisticTimer); optimisticTimer = undefined }
+      }
+      if (chatId !== lastActiveChatId) {
+        syncActiveHighlight(getEffectiveActiveChatId(chatId))
+      }
       if (chatId === null) {
         sawBlankAppPage = true
         return
@@ -557,8 +499,10 @@ export function createSidebarFolders(callbacks: {
         return
       }
       const known = readKnownChatsSnapshot()
-      const alreadyIndexed = Boolean(store.chatIndex[chatId]) || findFolderOfChat(store, chatId) !== null
-      if (!sawBlankAppPage || known.has(chatId) || alreadyIndexed) {
+      // Only treat as existing if it was already in a folder or in the pre-click history snapshot.
+      // Do NOT reject solely because `LOCK_CHAT_MODE` wrote `chatIndex[chatId].mode` a moment earlier.
+      const alreadyCategorized = findFolderOfChat(store, chatId) !== null
+      if (!sawBlankAppPage || known.has(chatId) || alreadyCategorized) {
         clearPending()
         sawBlankAppPage = false
         return
@@ -603,7 +547,11 @@ export function createSidebarFolders(callbacks: {
         resizeObserver.observe(host)
       }
       syncCollapsed()
-      decorateNativeHistoryItems()
+      const now = Date.now()
+      if (now - lastDecorateAt >= 250) {
+        lastDecorateAt = now
+        decorateNativeHistoryItems()
+      }
     },
   }
 }

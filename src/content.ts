@@ -10,15 +10,20 @@ import {
   extractChatId,
   findInput,
   findSendButton,
+  isBlankAppPath,
   isGenerating,
   readLatestTurn,
   submitMessage,
+  syncQuizButton,
   upgradeAskCards,
   writeInputText,
 } from './adapter.ts'
 import { createSidebarFolders } from './sidebarFolders.ts'
 import { createDrawerController } from './drawer/mount.tsx'
 import { createModePicker } from './modePicker.ts'
+import { upgradeChemCards } from './chemRenderer.ts'
+import { consumePendingJump } from './jumpToEvidence.ts'
+import { initMathCopy } from './mathCopy.ts'
 import type { FolderStore } from './folders.ts'
 import type { BridgeMessage, LearnMode, PendingFork } from './types.ts'
 
@@ -89,7 +94,7 @@ function savePendingFork(next: PendingFork | null, clearRemote = false): void {
 }
 
 function renderForkBanner(): void {
-  const isBlank = extractChatId(location.pathname) === null && countRenderedMessages() === 0
+  const isBlank = isBlankAppPath() && countRenderedMessages() === 0
   const existing = document.getElementById(FORK_BANNER_ID)
   if (!pendingFork || !isBlank) {
     existing?.remove()
@@ -143,9 +148,16 @@ const modePicker = createModePicker((nextMode) => {
   syncActivePointer()
 })
 
+const PENDING_FOLDER_KEY = 'lh_pending_new_chat_folder'
+
+function hasPendingLearningContext(): boolean {
+  if (pendingFork) return true
+  try { return Boolean(sessionStorage.getItem(PENDING_FOLDER_KEY)) } catch { return false }
+}
+
 function syncModePickerVisibility(): void {
-  const isBlankChat = extractChatId(location.pathname) === null && countRenderedMessages() === 0
-  const show = isBlankChat && !isModeLocked && activeLearnState.enabled
+  const isBlankChat = isBlankAppPath() && countRenderedMessages() === 0
+  const show = isBlankChat && !isModeLocked && activeLearnState.enabled && hasPendingLearningContext()
   modePicker.sync(show, activeMode)
 }
 
@@ -228,7 +240,7 @@ const drawer = createDrawerController({
 function onUserSendTriggered(): void {
   // ZERO text modification: let Gemini send the exact user text untouched.
   // Silently refresh `_learn_harness_active.json` and lock mode on blank new chat.
-  if (!isModeLocked && extractChatId(location.pathname) === null) {
+  if (!isModeLocked && isBlankAppPath()) {
     isModeLocked = true
     activeMode = draftMode
     pendingPersistMode = activeMode
@@ -398,17 +410,22 @@ const observer = new MutationObserver((mutations) => {
   const hasExternal = mutations.some((m) => {
     if (m.target === document.documentElement && m.type === 'attributes') return false
     const el = m.target instanceof Element ? m.target : m.target.parentElement
-    return !el || (!el.closest('#lh-mode-picker') && !el.closest('#lh-drawer-host') && !el.closest('#lh-folders-root') && !el.closest('#lh-fork-banner'))
+    return !el || (!el.closest('#lh-mode-picker') && !el.closest('#lh-drawer-host') && !el.closest('#lh-folders-root') && !el.closest('#lh-fork-banner') && !el.closest('[data-lh-chem="1"]') && !el.closest('[data-lh-ask="1"]') && !el.closest('#lh-quiz-btn-wrap'))
   })
   if (!hasExternal || observerRaf) return
   observerRaf = true
   requestAnimationFrame(() => {
     observerRaf = false
     upgradeAskCards((option) => { submitMessage(option) })
+    upgradeChemCards()
+    syncQuizButton(activeLearnState.enabled && extractChatId(location.pathname) !== null, () => {
+      submitMessage('请围绕刚才学完的这个阶段统一考考我：出 1 道最能诊断盲区的核心题，用 JSON 选项卡片提问。')
+    })
     renderForkBanner()
     foldersUi.mountAndSync()
     drawer.ensureMounted()
     checkChatRouteChanged()
+    consumePendingJump()
     scheduleAfterTurnCheck()
   })
 })
@@ -416,8 +433,17 @@ observer.observe(document.documentElement, { childList: true, subtree: true, cha
 
 foldersUi.mountAndSync()
 drawer.ensureMounted()
+initMathCopy()
 checkChatRouteChanged()
-setInterval(checkChatRouteChanged, 800)
+setInterval(() => {
+  checkChatRouteChanged()
+  consumePendingJump()
+}, 800)
+window.addEventListener('popstate', () => {
+  checkChatRouteChanged()
+  consumePendingJump()
+})
+window.addEventListener('lh-jump-evidence', consumePendingJump)
 window.addEventListener('resize', syncModePickerVisibility)
 
 void (chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }) as Promise<{ cleanUi?: boolean; activeEnableLearn?: boolean; mode?: LearnMode; cwd?: string }>)

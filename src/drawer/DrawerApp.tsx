@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { LearnGraph } from './LearnGraph.tsx'
 import type { LearnGraphNode } from './LearnGraph.tsx'
 import { DEFAULT_SETTINGS } from '../types.ts'
 import type { BridgeMessage, BridgeSettings, DrawerLayoutMode, LearnMode, PendingFork } from '../types.ts'
+import { extractChatId, navigateToGeminiChat } from '../adapter.ts'
+import { PENDING_JUMP_KEY } from '../jumpToEvidence.ts'
 import { exportFolderBackupJson, parseFolderBackupJson } from '../folders.ts'
 import type { FolderStore } from '../folders.ts'
 
@@ -148,6 +150,8 @@ export function DrawerApp({
       if (!msg) return
       if (msg.type === 'ACTIVE_CWD_CHANGED' && msg.cwd) {
         setSettings(prev => ({ ...prev, cwd: msg.cwd }))
+        setSelectedId(null)
+        setExpandedTurn(null)
         void refresh(msg.cwd)
       } else if (msg.type === 'LEARN_STATE_CHANGED') {
         setSettings(prev => ({
@@ -201,12 +205,19 @@ export function DrawerApp({
   }
 
   const effectiveMode: LearnMode = modeOverride ?? settings.mode
-  const modeNodes = (snap?.nodes ?? []).filter(n => n.modes.includes(effectiveMode))
-  const modeThreads = effectiveMode === 'deep' ? (snap?.threads ?? []) : []
-  const focusId = modeNodes.find(n => n.id === selectedId)?.id
+  const modeNodes = useMemo(
+    () => (snap?.nodes ?? []).filter(n => n.modes.includes(effectiveMode)),
+    [snap?.nodes, effectiveMode],
+  )
+  const modeThreads = useMemo(
+    () => (effectiveMode === 'deep' ? (snap?.threads ?? []) : []),
+    [effectiveMode, snap?.threads],
+  )
+  const rawFocusId = selectedId
     ?? (snap?.focusNodeId && modeNodes.some(n => n.id === snap.focusNodeId) ? snap.focusNodeId : null)
     ?? modeNodes[0]?.id
     ?? null
+  const focusId = rawFocusId && rawFocusId.startsWith('thread:') ? rawFocusId.slice(7) : rawFocusId
   const challenge = snap?.challenge ?? null
   const activeCwd = settings.cwd.trim() || snap?.cwd || ''
 
@@ -267,7 +278,11 @@ export function DrawerApp({
 
   const setNodeStatus = async (nodeId: string, nextStatus: NodeStatus) => {
     const next = await callApi('/api/learn-memory/status', 'POST', { cwd: activeCwd, nodeId, nextStatus })
-    if (next) setSnap(next)
+    if (next) {
+      setSnap(next)
+      return
+    }
+    showToast('该节点尚未落盘，先提问学习后再改色')
   }
 
   const undo = async () => {
@@ -510,7 +525,21 @@ export function DrawerApp({
                         <button
                           type="button"
                           className="lh-ev-btn"
-                          onClick={() => { window.location.href = `https://gemini.google.com/app/${ev.chatId}` }}
+                          onClick={() => {
+                            try {
+                              sessionStorage.setItem(PENDING_JUMP_KEY, JSON.stringify({
+                                chatId: ev.chatId,
+                                userSnippet: ev.userSnippet,
+                                assistantSnippet: ev.assistantSnippet,
+                                ts: Date.now(),
+                              }))
+                            } catch { /* ignore */ }
+                            if (extractChatId(location.pathname) === ev.chatId) {
+                              window.dispatchEvent(new CustomEvent('lh-jump-evidence'))
+                              return
+                            }
+                            navigateToGeminiChat(`https://gemini.google.com/app/${ev.chatId}`, ev.chatId)
+                          }}
                         >
                           跳转原对话
                         </button>

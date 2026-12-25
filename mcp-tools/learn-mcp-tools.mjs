@@ -1,7 +1,8 @@
 /**
- * Standalone registration helper for the two Learn Harness MCP tools ONLY:
- *   1. `learn_get_active`   — reads `<projectRoot>/_learn_harness_active.json` + graph state + pending_fork.md
- *   2. `learn_update_graph` — writes concept node/relation/misconception patches via your local bridge server
+ * Standalone registration helper for the Learn Harness MCP tools ONLY:
+ *   1. `learn_get_active`     — reads `_learn_harness_active.json`, graph state, `pending_fork.md`, and root `LEARNER_PROFILE.md`
+ *   2. `learn_update_profile` — updates `<projectRoot>/<subproject>/LEARNER_PROFILE.md` shared across all chats in the project
+ *   3. `learn_update_graph`   — writes concept node/relation/misconception patches via your local bridge server
  *
  * Usage inside any existing `@modelcontextprotocol/sdk` MCP server (Zod v4 compatible):
  *
@@ -13,6 +14,33 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+
+const DEFAULT_LEARNER_PROFILE = `# 用户知识理解能力画像
+
+> 本文件位于项目根目录，由 MCP 工具读写，在该项目的所有对话间共享。你也可以随时手动修改。
+
+## 基础水平与先修背景
+- 已掌握前置：（待补充）
+- 薄弱前置：（待补充）
+
+## 理解偏好与认知习惯
+- 解释风格：（待补充，如：先直观图像/反例，再给公式推导）
+- 提示粒度：（待补充）
+
+## 高频误区与盲区
+- （暂无）
+
+## 教学策略建议
+- 一次只围绕一个核心点，不直接剧透完整答案，用简洁选项卡片诊断盲区。
+
+## 近期观察日志
+`
+
+function writeFileAtomic(filePath, content) {
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  fs.writeFileSync(tmp, content, 'utf8')
+  fs.renameSync(tmp, filePath)
+}
 
 export function registerLearnHarnessTools(server, z, options = {}) {
   const projectRoot = options.projectRoot
@@ -26,7 +54,7 @@ export function registerLearnHarnessTools(server, z, options = {}) {
     {
       title: 'Read active Learn Harness state',
       description:
-        'Read the active learning project pointer (`_learn_harness_active.json`), current knowledge graph summary, misconceptions, and optional `pending_fork.md` fragment for the conversation currently open in Gemini web.',
+        'ALWAYS call this tool FIRST at the start of any new learning/concept/problem-solving conversation (even if the user does not mention MCP). Reads `_learn_harness_active.json`, the active project knowledge graph summary, misconceptions, optional `pending_fork.md`, and the shared root `LEARNER_PROFILE.md`.',
       inputSchema: {},
     },
     async () => {
@@ -47,6 +75,14 @@ export function registerLearnHarnessTools(server, z, options = {}) {
         if (fs.existsSync(forkFile)) {
           pendingFork = fs.readFileSync(forkFile, 'utf8').trim()
         }
+        const profileFile = path.join(subDir, 'LEARNER_PROFILE.md')
+        if (!fs.existsSync(profileFile)) {
+          try { writeFileAtomic(profileFile, DEFAULT_LEARNER_PROFILE) } catch { /* ignore */ }
+        }
+        let learnerProfile = ''
+        if (fs.existsSync(profileFile)) {
+          learnerProfile = fs.readFileSync(profileFile, 'utf8').trim().slice(0, 1500)
+        }
         const nodes = Array.isArray(state?.nodes)
           ? state.nodes.map(n => ({ id: n.id, status: n.status, prereqs: n.prereqs, next: n.next, contrasts: n.contrasts }))
           : []
@@ -61,6 +97,8 @@ export function registerLearnHarnessTools(server, z, options = {}) {
               chatId: ptr.chatId ?? null,
               nodes,
               misconceptions: state?.misconceptions ?? [],
+              learnerProfilePath: profileFile,
+              learnerProfile,
               ...(pendingFork ? { pendingFork } : {}),
             }, null, 2),
           }],
@@ -72,11 +110,64 @@ export function registerLearnHarnessTools(server, z, options = {}) {
   )
 
   server.registerTool(
+    'learn_update_profile',
+    {
+      title: 'Update project LEARNER_PROFILE.md',
+      description:
+        'Update the active project root `LEARNER_PROFILE.md` so all conversations in this subject share an evolving picture of the user comprehension ability, preferences, weak prerequisites, and recurring blind spots. Pass `note` to append a short dated observation, or `content` to replace/consolidate the full Markdown profile.',
+      inputSchema: {
+        note: z.string().optional().describe('Short 1-line observation to append under 近期观察日志 (preferred for incremental updates).'),
+        content: z.string().optional().describe('Full Markdown content to replace LEARNER_PROFILE.md when consolidating.'),
+      },
+    },
+    async (args) => {
+      try {
+        const ptrFile = path.join(projectRoot, '_learn_harness_active.json')
+        if (!fs.existsSync(ptrFile)) {
+          return { content: [{ type: 'text', text: 'Error: no active learning project (_learn_harness_active.json missing)' }], isError: true }
+        }
+        const ptr = JSON.parse(fs.readFileSync(ptrFile, 'utf8'))
+        if (!ptr || ptr.active !== true || !ptr.subproject) {
+          return { content: [{ type: 'text', text: JSON.stringify({ skipped: true, reason: 'inactive_folder' }) }] }
+        }
+        const subDir = path.join(projectRoot, ptr.subproject)
+        const profileFile = path.join(subDir, 'LEARNER_PROFILE.md')
+        const fullContent = typeof args?.content === 'string' && args.content.trim()
+          ? `${args.content.trim()}\n`
+          : null
+        const note = typeof args?.note === 'string' && args.note.trim() ? args.note.trim() : null
+
+        if (!fullContent && !note) {
+          return { content: [{ type: 'text', text: 'Error: provide either `note` or `content`.' }], isError: true }
+        }
+
+        if (fullContent) {
+          writeFileAtomic(profileFile, fullContent)
+        } else {
+          const base = fs.existsSync(profileFile)
+            ? fs.readFileSync(profileFile, 'utf8')
+            : DEFAULT_LEARNER_PROFILE
+          const date = new Date().toISOString().slice(0, 10)
+          const entry = `- [${date}] ${note}`
+          const next = base.includes('## 近期观察日志')
+            ? `${base.trimEnd()}\n${entry}\n`
+            : `${base.trimEnd()}\n\n## 近期观察日志\n${entry}\n`
+          writeFileAtomic(profileFile, next)
+        }
+
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: true, profilePath: profileFile }) }] }
+      } catch (e) {
+        return { content: [{ type: 'text', text: `Error: ${e?.message ?? String(e)}` }], isError: true }
+      }
+    },
+  )
+
+  server.registerTool(
     'learn_update_graph',
     {
       title: 'Update active Learn Harness knowledge graph',
       description:
-        'Persist concept nodes, relations, or misconceptions directly into the active learning project (`_learn_harness/graph.yaml`) through the local bridge server with zero extra API keys. Use short core concept nouns (max 1 relation per field).',
+        'Persist concept nodes, relations, or misconceptions into `_learn_harness/graph.yaml` via the local bridge server (zero extra API key). Use 2-8 char core Chinese nouns, max 1 relation per field. Mastery rubric: exposed (heard/recite only), familiar (solves with hints), mastered (independent + handles conditions/counterexamples, or properly applied inside a harder concept), fading (shows misconception). Never mark mastered just because user says "懂了".',
       inputSchema: {
         // Explicit flat z.object schema for Zod v4 + zod-to-json-schema compatibility.
         patches: z.array(z.object({
