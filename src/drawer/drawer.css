@@ -1,0 +1,457 @@
+/* Strictly px units only — never rem — so Gemini root font-size never distorts layout. */
+:host {
+  all: initial;
+  font-family: "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  color-scheme: dark;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+/* Collapsed edge handle: ultra-lightweight, low-opacity trigger on right viewport edge. */
+.lh-handle {
+  position: fixed;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+  width: 6px;
+  height: 76px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-right: 0;
+  border-radius: 6px 0 0 6px;
+  background: rgba(255, 255, 255, 0.14);
+  opacity: 0.42;
+  cursor: pointer;
+  z-index: 2147483640;
+  transition: width 160ms ease, opacity 160ms ease, background-color 160ms ease;
+}
+
+.lh-handle:hover {
+  width: 10px;
+  opacity: 0.92;
+  background: rgba(96, 165, 250, 0.45);
+}
+
+.lh-handle.lh-hidden {
+  display: none;
+}
+
+.lh-handle.lh-dim {
+  opacity: 0.14;
+}
+
+.lh-plain-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 12px;
+  margin: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: #9aa3b2;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* Expanded drawer shell */
+.lh-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100vh;
+  z-index: 2147483640;
+  display: flex;
+  flex-direction: column;
+  background: #0e0e0f;
+  color: #e6e8eb;
+  border-left: none;
+  box-shadow: none;
+  font-size: 12px;
+  line-height: 17px;
+  transform: translateX(0);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+}
+
+.lh-drawer.lh-closed {
+  transform: translateX(100%);
+  pointer-events: none;
+  box-shadow: none;
+}
+
+.lh-resize-grip {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: ew-resize;
+  z-index: 5;
+  background: transparent;
+}
+
+.lh-resize-grip:hover,
+.lh-resize-grip.lh-dragging {
+  background: rgba(96, 165, 250, 0.38);
+}
+
+.lh-mount {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.lh-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: #0e0e0f;
+}
+
+.lh-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 6px 8px;
+  background: #131314;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex: none;
+  min-width: 0;
+}
+
+.lh-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  min-width: 0;
+}
+
+.lh-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 15px;
+  color: #f8fafc;
+  cursor: pointer;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  transition: filter 140ms ease;
+}
+
+.lh-pill:hover {
+  filter: brightness(1.12);
+}
+
+.lh-pill-sys {
+  background: rgba(59, 130, 246, 0.28);
+  border-color: rgba(96, 165, 250, 0.5);
+}
+
+.lh-pill-deep {
+  background: rgba(45, 212, 191, 0.24);
+  border-color: rgba(45, 212, 191, 0.48);
+}
+
+.lh-pill-plain {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #9aa3b2;
+}
+
+.lh-pill-readonly {
+  cursor: default;
+}
+
+.lh-pill-readonly:hover {
+  filter: none;
+}
+
+.lh-ghost {
+  padding: 3px 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #9aa3b2;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 15px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lh-ghost:hover:not(:disabled) {
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.lh-ghost:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.lh-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 10px;
+  background: rgba(245, 158, 11, 0.1);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+  font-size: 11px;
+  line-height: 15px;
+  flex: none;
+}
+
+.lh-config {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #131314;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex: none;
+}
+
+.lh-config-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lh-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #0b0b0c;
+  color: #e6e8eb;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 15px;
+  outline: none;
+}
+
+.lh-input:focus {
+  border-color: rgba(96, 165, 250, 0.55);
+}
+
+.lh-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #9aa3b2;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.lh-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 10px;
+  background: #111214;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11px;
+  color: #9aa3b2;
+  flex: none;
+}
+
+.lh-action-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-challenge-label {
+  color: #93c5fd;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-action-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.lh-dot-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lh-dot-btn {
+  padding: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.lh-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+  background: #0e0e0f;
+}
+
+.lh-empty {
+  margin: auto;
+  color: #737a86;
+  font-size: 12px;
+  text-align: center;
+  padding: 16px;
+}
+
+.lh-footer {
+  flex: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 6px 10px 8px;
+  background: #131314;
+  max-height: 124px;
+  overflow-y: auto;
+}
+
+.lh-footer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 3px;
+}
+
+.lh-footer-title {
+  font-size: 11px;
+  color: #848d9a;
+}
+
+.lh-log-line {
+  display: flex;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: #9aa3b2;
+}
+
+.lh-log-time {
+  color: #6b7280;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.lh-log-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-toast {
+  font-size: 11px;
+  color: #93c5fd;
+  padding: 0 2px;
+}
+
+.lh-evidences {
+  flex: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 6px 10px 6px;
+  background: #111214;
+  max-height: 156px;
+  overflow-y: auto;
+}
+
+.lh-ev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #848d9a;
+  margin-bottom: 4px;
+}
+
+.lh-ev-item {
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 7px;
+  padding: 5px 7px;
+  margin-bottom: 4px;
+  background: rgba(255, 255, 255, 0.02);
+  cursor: pointer;
+}
+
+.lh-ev-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.lh-ev-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.lh-ev-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.lh-ev-time {
+  color: #6b7280;
+  font-size: 10px;
+  flex: none;
+}
+
+.lh-ev-snippet {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 15px;
+  color: #8e96a4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.lh-ev-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.lh-ev-btn {
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e6e8eb;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.lh-ev-btn-primary {
+  background: rgba(59, 130, 246, 0.28);
+  border-color: rgba(96, 165, 250, 0.5);
+  color: #f8fafc;
+}

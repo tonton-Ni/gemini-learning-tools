@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.log
+*.tmp
+.env
+.env.*
+folders.json
+_learn_harness_active.json
+_learn_harness/
+web-sessions/
+.DS_Store
+Thumbs.db
