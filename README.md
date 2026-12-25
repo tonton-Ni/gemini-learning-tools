@@ -102,4 +102,4 @@ No personal data, API keys, credentials, or unrelated MCP tools are included.
 
 ## License
 
-MIT
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`) — permissive MIT-style terms for everyone except Anthropic, its affiliates, employees acting on its behalf, and Claude-related systems. *(Note: source-available rather than OSI-approved open source.)*
