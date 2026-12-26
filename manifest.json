@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gemini Learn Bridge",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "将 gemini.google.com 网页端无感接入本地 Learn Harness 记忆引擎与页内 Shadow DOM 认知抽屉。",
   "permissions": ["activeTab", "storage"],
   "host_permissions": [

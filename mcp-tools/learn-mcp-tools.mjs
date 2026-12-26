@@ -55,6 +55,12 @@ export function registerLearnHarnessTools(server, z, options = {}) {
       title: 'Read active Learn Harness state',
       description:
         'ALWAYS call this tool FIRST at the start of any new learning/concept/problem-solving conversation (even if the user does not mention MCP). Reads `_learn_harness_active.json`, the active project knowledge graph summary, misconceptions, optional `pending_fork.md`, and the shared root `LEARNER_PROFILE.md`.',
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {},
     },
     async () => {
@@ -115,6 +121,12 @@ export function registerLearnHarnessTools(server, z, options = {}) {
       title: 'Update project LEARNER_PROFILE.md',
       description:
         'Update the active project root `LEARNER_PROFILE.md` so all conversations in this subject share an evolving picture of the user comprehension ability, preferences, weak prerequisites, and recurring blind spots. Pass `note` to append a short dated observation, or `content` to replace/consolidate the full Markdown profile.',
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         note: z.string().optional().describe('Short 1-line observation to append under 近期观察日志 (preferred for incremental updates).'),
         content: z.string().optional().describe('Full Markdown content to replace LEARNER_PROFILE.md when consolidating.'),
@@ -168,6 +180,12 @@ export function registerLearnHarnessTools(server, z, options = {}) {
       title: 'Update active Learn Harness knowledge graph',
       description:
         'Persist concept nodes, relations, or misconceptions into `_learn_harness/graph.yaml` via the local bridge server (zero extra API key). Use 2-8 char core Chinese nouns, max 1 relation per field. Mastery rubric: exposed (heard/recite only), familiar (solves with hints), mastered (independent + handles conditions/counterexamples, or properly applied inside a harder concept), fading (shows misconception). Never mark mastered just because user says "懂了".',
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         // Explicit flat z.object schema for Zod v4 + zod-to-json-schema compatibility.
         patches: z.array(z.object({

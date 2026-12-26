@@ -127,6 +127,16 @@ export function assignChatToFolder(
   }
 }
 
+const PLACEHOLDER_TITLE_RE = /^(google\s*gemini|gemini|新对话|未命名对话|当前对话|new\s*chat)$/i
+
+function pickBetterTitle(incoming: string | undefined, existing: string | undefined, fallback = '新对话'): string {
+  const inc = incoming?.trim() ?? ''
+  const ext = existing?.trim() ?? ''
+  if (inc && !PLACEHOLDER_TITLE_RE.test(inc)) return inc
+  if (ext && !PLACEHOLDER_TITLE_RE.test(ext)) return ext
+  return inc || ext || fallback
+}
+
 export function setChatLockedMode(
   store: FolderStore,
   chatId: string,
@@ -139,7 +149,7 @@ export function setChatLockedMode(
     chatIndex: {
       ...store.chatIndex,
       [chatId]: {
-        title: meta?.title?.trim() || prev?.title || '未命名对话',
+        title: pickBetterTitle(meta?.title, prev?.title, '新对话'),
         url: meta?.url?.trim() || prev?.url || `https://gemini.google.com/app/${chatId}`,
         updatedAt: Date.now(),
         mode,

@@ -137,6 +137,27 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         sendResponse(saved)
         return
       }
+      case 'UPDATE_CHAT_TITLES': {
+        // Atomic title-only backfill: NEVER overwrites folders, chatIds, or locked modes.
+        const saved = await withFolderWriteLock(async () => {
+          const cur = await loadFolderStore()
+          let changed = false
+          const nextIndex = { ...cur.chatIndex }
+          for (const [id, patch] of Object.entries(msg.patches)) {
+            const existing = nextIndex[id]
+            if (!existing) continue
+            const nextTitle = patch.title.trim()
+            if (!nextTitle || existing.title === nextTitle) continue
+            nextIndex[id] = { ...existing, title: nextTitle, url: patch.url || existing.url }
+            changed = true
+          }
+          if (!changed) return cur
+          return saveFolderStore({ ...cur, chatIndex: nextIndex })
+        })
+        broadcastFolders(saved)
+        sendResponse(saved)
+        return
+      }
       case 'ASSIGN_CHAT': {
         const saved = await withFolderWriteLock(async () => {
           const cur = await loadFolderStore()
@@ -185,6 +206,9 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       case 'CHAT_SWITCHED': {
         const store = await loadFolderStore()
         const enableLearn = isLearnEnabledForChat(store, msg.chatId)
+        const inLearningFolder = msg.chatId !== null && store.folders.some(
+          f => f.enableLearn !== false && f.chatIds.includes(msg.chatId as string),
+        )
         const boundCwd = findBoundCwdForChat(store, msg.chatId)
         const lockedMode = msg.chatId ? store.chatIndex[msg.chatId]?.mode : undefined
         const curSettings = await getSettings()
@@ -206,6 +230,7 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
         sendResponse({
           ok: true,
           enableLearn,
+          inLearningFolder,
           ...(lockedMode ? { lockedMode } : {}),
           ...(boundCwd ? { cwd: boundCwd } : {}),
           switched: changed,
@@ -226,6 +251,20 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           ...(msg.hasPendingFork ? { hasPendingFork: true } : {}),
         }, 400)
         sendResponse({ ok: res.ok, data: res.data })
+        return
+      }
+      case 'MCP_ACTIVITY': {
+        const controller = new AbortController()
+        const timer = setTimeout(() => { controller.abort() }, 700)
+        try {
+          const r = await fetch('http://127.0.0.1:8787/api/mcp-activity', { signal: controller.signal })
+          const data = await r.json().catch(() => ({})) as { ok?: boolean; items?: unknown[] }
+          sendResponse({ ok: r.ok && data.ok === true, items: Array.isArray(data.items) ? data.items : [] })
+        } catch {
+          sendResponse({ ok: false, items: [] })
+        } finally {
+          clearTimeout(timer)
+        }
         return
       }
       case 'CLEAR_PENDING_FORK': {

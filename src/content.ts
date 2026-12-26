@@ -24,6 +24,7 @@ import { createModePicker } from './modePicker.ts'
 import { upgradeChemCards } from './chemRenderer.ts'
 import { consumePendingJump } from './jumpToEvidence.ts'
 import { initMathCopy } from './mathCopy.ts'
+import { initMcpActivityTimeline } from './mcpActivity.ts'
 import type { FolderStore } from './folders.ts'
 import type { BridgeMessage, LearnMode, PendingFork } from './types.ts'
 
@@ -41,6 +42,7 @@ let lastReportedKey = ''
 let stableTimer: number | undefined
 let lastObservedReply = ''
 let lastChatId: string | null = null
+let inLearningFolder = false
 
 const activeLearnState: { enabled: boolean; cwd?: string } = { enabled: true }
 let draftMode: LearnMode = 'deep'
@@ -164,6 +166,7 @@ function syncModePickerVisibility(): void {
 const foldersUi = createSidebarFolders({
   loadStore: () => chrome.runtime.sendMessage({ type: 'GET_FOLDERS' }) as Promise<FolderStore>,
   saveStore: (store) => chrome.runtime.sendMessage({ type: 'SAVE_FOLDERS', store }) as Promise<FolderStore>,
+  updateTitles: (patches) => chrome.runtime.sendMessage({ type: 'UPDATE_CHAT_TITLES', patches }) as Promise<FolderStore>,
   assignChat: (chatId, folderId, meta) => chrome.runtime.sendMessage({
     type: 'ASSIGN_CHAT',
     chatId,
@@ -288,15 +291,21 @@ function checkChatRouteChanged(): void {
     title: (document.title || '').replace(/\s*-\s*Gemini.*$/i, '').trim(),
   }) as Promise<{ enableLearn?: boolean; lockedMode?: LearnMode; cwd?: string } | undefined>)
     .then((res) => {
-      if (typeof res?.enableLearn === 'boolean') {
-        activeLearnState.enabled = res.enableLearn
-        drawer.setLearnEnabled(res.enableLearn)
+      const r = res as { enableLearn?: boolean; inLearningFolder?: boolean; lockedMode?: LearnMode; cwd?: string } | undefined
+      if (typeof r?.inLearningFolder === 'boolean') {
+        inLearningFolder = r.inLearningFolder
+      } else if (chatId === null) {
+        inLearningFolder = false
       }
-      if (res?.cwd) activeLearnState.cwd = res.cwd
-      if (chatId !== null && res?.lockedMode) {
-        activeMode = res.lockedMode
+      if (typeof r?.enableLearn === 'boolean') {
+        activeLearnState.enabled = r.enableLearn
+        drawer.setLearnEnabled(r.enableLearn)
+      }
+      if (r?.cwd) activeLearnState.cwd = r.cwd
+      if (chatId !== null && r?.lockedMode) {
+        activeMode = r.lockedMode
         isModeLocked = true
-        drawer.setMode(res.lockedMode, true)
+        drawer.setMode(r.lockedMode, true)
       } else if (chatId !== null) {
         isModeLocked = true
         drawer.setMode(activeMode, true)
@@ -410,7 +419,7 @@ const observer = new MutationObserver((mutations) => {
   const hasExternal = mutations.some((m) => {
     if (m.target === document.documentElement && m.type === 'attributes') return false
     const el = m.target instanceof Element ? m.target : m.target.parentElement
-    return !el || (!el.closest('#lh-mode-picker') && !el.closest('#lh-drawer-host') && !el.closest('#lh-folders-root') && !el.closest('#lh-fork-banner') && !el.closest('[data-lh-chem="1"]') && !el.closest('[data-lh-ask="1"]') && !el.closest('#lh-quiz-btn-wrap'))
+    return !el || (!el.closest('#lh-mode-picker') && !el.closest('#lh-drawer-host') && !el.closest('#lh-folders-root') && !el.closest('#lh-fork-banner') && !el.closest('[data-lh-chem="1"]') && !el.closest('[data-lh-ask="1"]') && !el.closest('#lh-quiz-btn-wrap') && !el.closest('#lh-mcp-timeline'))
   })
   if (!hasExternal || observerRaf) return
   observerRaf = true
@@ -418,8 +427,8 @@ const observer = new MutationObserver((mutations) => {
     observerRaf = false
     upgradeAskCards((option) => { submitMessage(option) })
     upgradeChemCards()
-    syncQuizButton(activeLearnState.enabled && extractChatId(location.pathname) !== null, () => {
-      submitMessage('请围绕刚才学完的这个阶段统一考考我：出 1 道最能诊断盲区的核心题，用 JSON 选项卡片提问。')
+    syncQuizButton(inLearningFolder && activeLearnState.enabled && extractChatId(location.pathname) !== null, () => {
+      submitMessage('考考我：请按「learn-quiz」Skill 的规则，围绕刚才学完的这个阶段出一道最能诊断盲区的核心题。')
     })
     renderForkBanner()
     foldersUi.mountAndSync()
@@ -434,6 +443,7 @@ observer.observe(document.documentElement, { childList: true, subtree: true, cha
 foldersUi.mountAndSync()
 drawer.ensureMounted()
 initMathCopy()
+initMcpActivityTimeline()
 checkChatRouteChanged()
 setInterval(() => {
   checkChatRouteChanged()

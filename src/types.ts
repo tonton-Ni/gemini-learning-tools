@@ -51,6 +51,7 @@ export type BridgeMessage =
     forkedFrom?: { chatId: string; turnHash: string }
   }
   | { type: 'SYNC_ACTIVE'; enabled: boolean; cwd?: string; chatId?: string; mode?: LearnMode; hasPendingFork?: boolean }
+  | { type: 'MCP_ACTIVITY' }
   | { type: 'CLEAR_PENDING_FORK'; cwd?: string }
   | { type: 'FILL_INPUT'; text: string; submit?: boolean }
   | { type: 'SET_CLEAN_UI'; enabled: boolean }
@@ -58,6 +59,7 @@ export type BridgeMessage =
   | { type: 'OPEN_NEW_CHAT_WITH_MEMORY'; text: string }
   | { type: 'GET_FOLDERS' }
   | { type: 'SAVE_FOLDERS'; store: FolderStore }
+  | { type: 'UPDATE_CHAT_TITLES'; patches: Record<string, { title: string; url: string }> }
   | { type: 'ASSIGN_CHAT'; chatId: string; folderId: string | null; title?: string; url?: string }
   | { type: 'CHAT_SWITCHED'; chatId: string | null; title?: string; url?: string }
   | { type: 'FOLDER_NEW_CHAT'; folderId: string }

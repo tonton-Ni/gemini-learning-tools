@@ -1,12 +1,21 @@
-# Gemini Learn Bridge (`gemini-learning-tools` v2.0.0)
+# Gemini Learn Bridge (`gemini-learning-tools` v3.0.0)
 
 > 零提示词注入、零额外 API Key，直接复用 **Gemini 网页端额度** 的 Chrome MV3 学习增强扩展 + 极简 MCP 工具。
 
 A **zero-injection** Chrome Manifest V3 extension + three minimal MCP tools that turn `gemini.google.com` into a local-first learning workspace — leveraging your existing Gemini web quota with no extra LLM API billing.
 
-## ✨ What's New in v2.0.0
+## ✨ What's New in v3.0.0
 
-See [CHANGELOG.md](CHANGELOG.md) for full details (中文二版说明):
+See [CHANGELOG.md](CHANGELOG.md) for full details (中文三版说明):
+
+- **Live MCP tool-call timeline** (`src/mcpActivity.ts`) — collapsible in-chat card showing active tool calls, summaries, output metadata, and durations
+- **MCP `annotations`** (`mcp-tools/learn-mcp-tools.mjs`) — `readOnlyHint: true` on `learn_get_active` and `destructiveHint: false` on write tools
+- **Smarter `考考我` pill** — appears inline right after Gemini's native `👍 👎 🔄 ⧉ ⋯` action bar, only inside learning-folder chats and only after streaming finishes; references the modular `learn-quiz` Skill
+- **True inline math click-to-copy** — long inline equations never get covered by a floating button; click directly to copy LaTeX
+- **Resilient folder & drawer state** — atomic `UPDATE_CHAT_TITLES` backfill (fixes `"Google Gemini"` titles & lost assignments), per-tab `CHAT_SWITCHED` ground-truth sync, fit-to-view double-click, `DrawerErrorBoundary`, `safeSendMessage()` hot-reload safety, and blank homepage isolation
+- **Red mastery label updated** — `存在误区` (previously `可能快忘记`)
+
+## ✨ Highlights from v2.0.0
 
 - **Shared per-project `LEARNER_PROFILE.md`** via `learn_get_active` & new `learn_update_profile` MCP tool (keeps user comprehension level, preferences, and weak prerequisites shared across every chat in a subject)
 - **Built-in `chem` SVG molecular renderer** (`src/chemRenderer.ts`) — replaces Gemini `<code-block>` wrappers with textbook-style dark SVG cards
@@ -30,7 +39,7 @@ See [CHANGELOG.md](CHANGELOG.md) for full details (中文二版说明):
 ## Architecture
 
 ```text
-gemini.google.com (Chrome MV3 extension v2.0.0)
+gemini.google.com (Chrome MV3 extension v3.0.0)
   ├── Zero text modification in chat input / bubbles
   ├── Renders ask cards (+ skip), chem SVG structures, hover-to-copy LaTeX, `考考我` pill
   ├── Writes local pointer: <workspaceRoot>/_learn_harness_active.json

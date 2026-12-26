@@ -3,13 +3,39 @@
  * Renders only a tiny right-edge handle pill until first open (handle click,
  * extension icon click, or `Alt+G`). Zero iframes, strictly px CSS, full key isolation.
  */
-import { StrictMode } from 'react'
+import { Component, StrictMode } from 'react'
+import type { ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import drawerCss from './drawer.css'
 import { DrawerApp } from './DrawerApp.tsx'
 import type { BridgeSettings, DrawerLayoutMode, LearnMode, PendingFork } from '../types.ts'
 import { DEFAULT_SETTINGS } from '../types.ts'
+
+class DrawerErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
+  state: { error: string | null } = { error: null }
+  static getDerivedStateFromError(err: Error): { error: string } {
+    return { error: err?.message || String(err) }
+  }
+  render(): ReactNode {
+    if (this.state.error) {
+      return (
+        <div style={{ padding: '16px', color: '#fca5a5', fontSize: '12px', lineHeight: '1.6' }}>
+          <div style={{ fontWeight: 600, marginBottom: '6px' }}>抽屉视图遇到异常</div>
+          <div style={{ color: '#9ca3af', wordBreak: 'break-word', marginBottom: '10px' }}>{this.state.error}</div>
+          <button
+            type="button"
+            onClick={() => { this.setState({ error: null }) }}
+            style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.2)', background: 'rgba(255,255,255,0.08)', color: '#fff', cursor: 'pointer' }}
+          >
+            恢复视图
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 const HOST_ID = 'lh-drawer-host'
 const PUSH_STYLE_ID = 'lh-drawer-push-style'
@@ -127,16 +153,18 @@ export function createDrawerController(callbacks: {
     if (!reactRoot) return
     reactRoot.render(
       <StrictMode>
-        <DrawerApp
-          modeOverride={currentMode}
-          modeLocked={currentLocked}
-          onFillPrompt={callbacks.onFillPrompt}
-          onCaptureCurrentTurn={callbacks.onCaptureCurrentTurn}
-          onToggleCleanUi={callbacks.onToggleCleanUi}
-          onChangeLayoutMode={handleChangeLayoutMode}
-          onForkNewChat={callbacks.onForkNewChat}
-          onClose={handleClose}
-        />
+        <DrawerErrorBoundary>
+          <DrawerApp
+            modeOverride={currentMode}
+            modeLocked={currentLocked}
+            onFillPrompt={callbacks.onFillPrompt}
+            onCaptureCurrentTurn={callbacks.onCaptureCurrentTurn}
+            onToggleCleanUi={callbacks.onToggleCleanUi}
+            onChangeLayoutMode={handleChangeLayoutMode}
+            onForkNewChat={callbacks.onForkNewChat}
+            onClose={handleClose}
+          />
+        </DrawerErrorBoundary>
       </StrictMode>,
     )
   }

@@ -465,7 +465,29 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
     }
 
     const onDoubleClick = (): void => {
-      viewRef.current = { ox: 0, oy: 0, scale: 1 }
+      const list = simRef.current.nodes
+      if (list.length === 0) {
+        viewRef.current = { ox: 0, oy: 0, scale: 1 }
+        return
+      }
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+      for (const n of list) {
+        if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) continue
+        if (n.x < minX) minX = n.x
+        if (n.x > maxX) maxX = n.x
+        if (n.y < minY) minY = n.y
+        if (n.y > maxY) maxY = n.y
+      }
+      if (!Number.isFinite(minX) || !Number.isFinite(maxX)) {
+        viewRef.current = { ox: 0, oy: 0, scale: 1 }
+        return
+      }
+      const cx = (minX + maxX) / 2
+      const cy = (minY + maxY) / 2
+      const spanW = Math.max(80, maxX - minX + 100)
+      const spanH = Math.max(80, maxY - minY + 100)
+      const fitScale = Math.min(1.6, Math.max(0.45, Math.min(width / spanW, height / spanH)))
+      viewRef.current = { ox: -cx * fitScale, oy: -cy * fitScale, scale: fitScale }
     }
 
     canvas.addEventListener('pointerdown', onPointerDown)

@@ -43,17 +43,23 @@ const OP_LABELS: Record<string, string> = {
   add_misconception: '新增误区',
 }
 
-async function callApi(path: string, method: 'GET' | 'POST' = 'GET', body?: Record<string, unknown>): Promise<LearnSnapshot | null> {
+async function safeSendMessage<T>(msg: Record<string, unknown>): Promise<T | null> {
   try {
-    const res = await chrome.runtime.sendMessage({ type: 'API_REQUEST', path, method, body }) as {
-      ok?: boolean
-      data?: { state?: LearnSnapshot } & LearnSnapshot
-    }
-    if (!res?.ok || !res.data) return null
-    return (res.data.state ?? res.data) as LearnSnapshot
+    return (await chrome.runtime.sendMessage(msg)) as T
   } catch {
     return null
   }
+}
+
+async function callApi(path: string, method: 'GET' | 'POST' = 'GET', body?: Record<string, unknown>): Promise<LearnSnapshot | null> {
+  const res = await safeSendMessage<{ ok?: boolean; data?: { state?: LearnSnapshot } & LearnSnapshot }>({
+    type: 'API_REQUEST',
+    path,
+    method,
+    body,
+  })
+  if (!res?.ok || !res.data) return null
+  return (res.data.state ?? res.data) as LearnSnapshot
 }
 
 function patchClock(ts: string): string {
@@ -107,6 +113,45 @@ export function DrawerApp({
   const [expandedTurn, setExpandedTurn] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
   const [toast, setToast] = useState('')
+  const [pathname, setPathname] = useState(() => location.pathname)
+
+  const checkHasChatContext = useCallback((pathVal: string): boolean => {
+    if (extractChatId(pathVal) !== null) return true
+    try {
+      if (sessionStorage.getItem('lh_pending_new_chat_folder')) return true
+      if (sessionStorage.getItem('lh_pending_fork')) return true
+    } catch { /* ignore */ }
+    return false
+  }, [])
+  const hasChatContext = checkHasChatContext(pathname)
+
+  useEffect(() => {
+    const syncPath = (): void => {
+      setPathname((prev) => {
+        if (prev === location.pathname) return prev
+        const nextId = extractChatId(location.pathname)
+        void safeSendMessage<{ enableLearn?: boolean; cwd?: string }>({
+          type: 'CHAT_SWITCHED',
+          chatId: nextId,
+          url: location.href,
+        }).then((cur) => {
+          if (!cur) return
+          setSettings(s => ({
+            ...s,
+            ...(typeof cur.enableLearn === 'boolean' ? { activeEnableLearn: cur.enableLearn } : {}),
+            ...(cur.cwd ? { cwd: cur.cwd } : {}),
+          }))
+        })
+        return location.pathname
+      })
+    }
+    window.addEventListener('popstate', syncPath)
+    const t = setInterval(syncPath, 600)
+    return () => {
+      window.removeEventListener('popstate', syncPath)
+      clearInterval(t)
+    }
+  }, [])
 
   const showToast = useCallback((text: string) => {
     setToast(text)
@@ -114,15 +159,35 @@ export function DrawerApp({
   }, [])
 
   const loadSettings = useCallback(async () => {
-    const s = await chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }) as BridgeSettings | undefined
+    const s = await safeSendMessage<BridgeSettings>({ type: 'GET_SETTINGS' })
+    const chatId = extractChatId(location.pathname)
+    // Always resolve ground-truth enableLearn/cwd for THIS tab's chatId so another tab's
+    // plain-chat folder can never leave this subject chat stuck in "普通对话".
+    const cur = await safeSendMessage<{ enableLearn?: boolean; cwd?: string }>({
+      type: 'CHAT_SWITCHED',
+      chatId,
+      url: location.href,
+    })
     if (s) {
-      setSettings(s)
-      onChangeLayoutMode(s.drawerMode)
+      const next: BridgeSettings = {
+        ...s,
+        activeEnableLearn: typeof cur?.enableLearn === 'boolean' ? cur.enableLearn : s.activeEnableLearn,
+        cwd: cur?.cwd ? cur.cwd : s.cwd,
+      }
+      setSettings(next)
+      onChangeLayoutMode(next.drawerMode)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const refresh = useCallback(async (cwdOverride?: string) => {
+    if (!checkHasChatContext(location.pathname) && !cwdOverride) {
+      setSnap(null)
+      setSelectedId(null)
+      setEvidences([])
+      setExpandedTurn(null)
+      return
+    }
     const cwd = (cwdOverride ?? settings.cwd).trim()
     const path = cwd ? `/api/learn-memory/state?cwd=${encodeURIComponent(cwd)}` : '/api/learn-memory/state'
     const next = await callApi(path)
@@ -132,7 +197,7 @@ export function DrawerApp({
     } else {
       setOffline(true)
     }
-  }, [settings.cwd])
+  }, [settings.cwd, checkHasChatContext])
 
   useEffect(() => {
     void loadSettings()
@@ -167,7 +232,7 @@ export function DrawerApp({
   }, [refresh])
 
   const updateSettings = async (patch: Partial<BridgeSettings>) => {
-    const next = await chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', patch }) as BridgeSettings | undefined
+    const next = await safeSendMessage<BridgeSettings>({ type: 'SAVE_SETTINGS', patch })
     if (next) {
       setSettings(next)
       if (patch.cleanUi !== undefined) onToggleCleanUi(next.cleanUi)
@@ -177,7 +242,8 @@ export function DrawerApp({
   }
 
   const exportBackup = async () => {
-    const store = await chrome.runtime.sendMessage({ type: 'GET_FOLDERS' }) as FolderStore
+    const store = await safeSendMessage<FolderStore>({ type: 'GET_FOLDERS' })
+    if (!store) { showToast('扩展已更新，请按 F5 刷新页面'); return }
     const json = exportFolderBackupJson(store)
     const blob = new Blob([json], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
@@ -198,10 +264,18 @@ export function DrawerApp({
       if (!file) return
       const parsed = parseFolderBackupJson(await file.text())
       if (!parsed) { showToast('备份格式无效'); return }
-      await chrome.runtime.sendMessage({ type: 'SAVE_FOLDERS', store: parsed })
+      await safeSendMessage({ type: 'SAVE_FOLDERS', store: parsed })
       showToast(`已导入 ${parsed.folders.length} 个分类`)
     }
-    input.click()
+    try {
+      input.style.display = 'none'
+      document.body.appendChild(input)
+      input.click()
+    } catch {
+      showToast('无法打开文件选择器')
+    } finally {
+      setTimeout(() => { input.remove() }, 1000)
+    }
   }
 
   const effectiveMode: LearnMode = modeOverride ?? settings.mode
@@ -223,39 +297,38 @@ export function DrawerApp({
 
   // Fetch provenance snippets whenever the focused node changes.
   useEffect(() => {
-    if (!activeCwd || !focusId || settings.activeEnableLearn === false) {
+    if (!hasChatContext || !activeCwd || !focusId || settings.activeEnableLearn === false) {
       setEvidences([])
       return
     }
     let cancelled = false
     const qs = `cwd=${encodeURIComponent(activeCwd)}&nodeId=${encodeURIComponent(focusId)}&nodeName=${encodeURIComponent(focusId)}`
-    void (chrome.runtime.sendMessage({ type: 'API_REQUEST', path: `/api/learn-memory/node-evidences?${qs}`, method: 'GET' }) as Promise<{
-      ok?: boolean
-      data?: { evidences?: EvidenceItem[] }
-    }>)
-      .then((res) => {
-        if (!cancelled) setEvidences(Array.isArray(res?.data?.evidences) ? res.data.evidences : [])
-      })
-      .catch(() => { if (!cancelled) setEvidences([]) })
+    void safeSendMessage<{ ok?: boolean; data?: { evidences?: EvidenceItem[] } }>({
+      type: 'API_REQUEST',
+      path: `/api/learn-memory/node-evidences?${qs}`,
+      method: 'GET',
+    }).then((res) => {
+      if (!cancelled) setEvidences(Array.isArray(res?.data?.evidences) ? res.data.evidences : [])
+    })
     return () => { cancelled = true }
-  }, [activeCwd, focusId, settings.activeEnableLearn])
+  }, [hasChatContext, activeCwd, focusId, settings.activeEnableLearn])
 
   const forkFromEvidence = async (ev: EvidenceItem) => {
     if (!activeCwd || !focusId) return
-    const res = await chrome.runtime.sendMessage({
+    const res = await safeSendMessage<{
+      ok?: boolean
+      data?: { forkBlock?: string; sourceChatTitle?: string; mode?: LearnMode; preview?: string }
+    }>({
       type: 'API_REQUEST',
       path: '/api/learn-memory/fork-context',
       method: 'POST',
       body: { cwd: activeCwd, nodeId: focusId, chatId: ev.chatId, turnHash: ev.turnHash },
-    }) as {
-      ok?: boolean
-      data?: { forkBlock?: string; sourceChatTitle?: string; mode?: LearnMode; preview?: string }
-    }
+    })
     if (!res?.ok || !res.data?.forkBlock) {
       showToast('未能提取该片段上下文')
       return
     }
-    const store = await chrome.runtime.sendMessage({ type: 'GET_FOLDERS' }) as FolderStore
+    const store = await safeSendMessage<FolderStore>({ type: 'GET_FOLDERS' })
     const curFolder = store?.folders?.find(f => f.chatIds.includes(ev.chatId))
     onForkNewChat({
       forkBlock: res.data.forkBlock,
@@ -291,15 +364,15 @@ export function DrawerApp({
   }
 
   const openNewWithMemory = async () => {
-    const res = await chrome.runtime.sendMessage({
+    const res = await safeSendMessage<{ ok?: boolean; data?: { contextBlock?: string } }>({
       type: 'API_REQUEST',
       path: '/api/learn-memory/before-turn',
       method: 'POST',
       body: { cwd: activeCwd, mode: effectiveMode, userInput: focusId ?? '当前进度' },
-    }) as { ok?: boolean; data?: { contextBlock?: string } }
+    })
     const block = res?.data?.contextBlock ?? ''
     const prompt = block ? `${block}\n请基于以上学习进度继续带我学习。` : '请继续带我学习。'
-    await chrome.runtime.sendMessage({ type: 'OPEN_NEW_CHAT_WITH_MEMORY', text: prompt })
+    await safeSendMessage({ type: 'OPEN_NEW_CHAT_WITH_MEMORY', text: prompt })
   }
 
   const log = (snap?.recentPatches ?? []).slice(0, 5)
@@ -307,7 +380,7 @@ export function DrawerApp({
     { status: 'exposed', color: '#f59e0b', title: '刚接触' },
     { status: 'familiar', color: '#3b82f6', title: '差不多懂了' },
     { status: 'mastered', color: '#22c55e', title: '完全掌握' },
-    { status: 'fading', color: '#ef4444', title: '可能快忘记' },
+    { status: 'fading', color: '#ef4444', title: '存在误区' },
   ]
 
   return (
@@ -406,7 +479,11 @@ export function DrawerApp({
         </div>
       )}
 
-      {settings.activeEnableLearn === false ? (
+      {!hasChatContext ? (
+        <div className="lh-body" style={{ flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px 16px' }}>
+          <div className="lh-empty">当前是未开始的首页对话，从左侧「学习分类」打开对话或点 + 新建学习对话后显示对应节点。</div>
+        </div>
+      ) : settings.activeEnableLearn === false ? (
         <div className="lh-body" style={{ flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-start', paddingTop: '24px' }}>
           <div className="lh-plain-notice">当前分类已关闭学习节点（普通对话）</div>
           <div style={{ color: '#737a86', fontSize: '11px', padding: '0 16px', textAlign: 'center', lineHeight: '17px' }}>

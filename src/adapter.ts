@@ -2,7 +2,7 @@
  * Minimal, pure DOM adapter for gemini.google.com.
  * ZERO prompt text modification, ZERO bubble text stripping/truncation, ZERO lh-lookup relays.
  */
-const STOP_RE = /stop|停止|中止/i
+const STOP_RE = /stop|cancel|停止|中止|中断|停止回答|停止生成/i
 const SEND_RE = /send|submit|发送|提交/i
 const ATTACH_RE = /attach|upload|add files|open upload|上传|添加|附件/i
 const CHAT_ID_RE = /(?:\/u\/\d+)?\/app\/([a-zA-Z0-9_-]{4,})/
@@ -49,8 +49,9 @@ export function extractChatId(urlOrPath: string = location.pathname): string | n
 }
 
 /**
- * Shared SPA-first conversation switcher used by both sidebar folders and drawer provenance jumps.
- * Avoids full page reloads whenever possible.
+ * Shared conversation switcher used by both sidebar folders and drawer provenance jumps.
+ * Uses native <a>.click() for instant SPA switching when present in the DOM;
+ * falls back to real navigation when the chat is not yet mounted so Angular never gets stuck on a stale URL.
  */
 export function navigateToGeminiChat(url: string, knownId?: string): void {
   const id = knownId || extractChatId(url)
@@ -67,11 +68,8 @@ export function navigateToGeminiChat(url: string, knownId?: string): void {
     if (fallback) { fallback.click(); return }
 
     const userPrefix = /^(\/u\/\d+)\//.exec(location.pathname)?.[1] ?? ''
-    const nextPath = `${userPrefix}/app/${id}`
-    if (location.pathname !== nextPath) {
-      window.history.pushState(null, '', nextPath)
-      window.dispatchEvent(new PopStateEvent('popstate', { state: null }))
-    }
+    const nextUrl = `${location.origin}${userPrefix}/app/${id}`
+    if (location.href !== nextUrl) window.location.href = nextUrl
     return
   }
   if (url && location.href !== url) window.location.href = url
@@ -201,17 +199,22 @@ const ASK_CARD_CSS = `
   background: rgba(138,180,248,0.12);
 }
 #lh-quiz-btn-wrap {
-  display: flex; justify-content: flex-end; margin: 8px 0 4px;
+  display: inline-flex; align-items: center; flex: none; margin-left: 4px; vertical-align: middle;
+}
+#lh-quiz-btn-wrap.lh-quiz-fallback {
+  display: flex; justify-content: flex-start; margin: 6px 0 2px;
 }
 #lh-quiz-btn {
-  padding: 4px 11px; border-radius: 999px;
-  border: 1px solid rgba(138,180,248,0.30);
-  background: rgba(138,180,248,0.08); color: #93c5fd;
-  font: 12px/1.35 "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
-  cursor: pointer; transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 28px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid rgba(138,180,248,0.34);
+  background: rgba(138,180,248,0.10); color: #93c5fd;
+  font: 12px/1 "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+  cursor: pointer; white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 #lh-quiz-btn:hover {
-  background: rgba(138,180,248,0.18); border-color: rgba(138,180,248,0.55); color: #ffffff;
+  background: rgba(138,180,248,0.22); border-color: rgba(138,180,248,0.60); color: #ffffff;
 }
 `
 
@@ -292,9 +295,20 @@ export function upgradeAskCards(onPick: (option: string) => void): void {
   }
 }
 
+function findActionBarContainer(resp: HTMLElement): HTMLElement | null {
+  const direct = resp.querySelector<HTMLElement>(
+    'message-actions .buttons-container-v2, message-actions .buttons-container, .response-container-footer .buttons-container, message-actions [role="group"]',
+  )
+  if (direct) return direct
+  const btns = Array.from(resp.querySelectorAll<HTMLButtonElement>('button[aria-label]'))
+  const anchor = btns.find(b => /more|更多/i.test(b.getAttribute('aria-label') ?? '') && !b.closest('#lh-quiz-btn-wrap'))
+    ?? btns.find(b => /copy|复制/i.test(b.getAttribute('aria-label') ?? '') && !b.closest('#lh-quiz-btn-wrap'))
+  return anchor?.parentElement ?? null
+}
+
 /**
- * Keep a single subtle `考考我` pill at the bottom of the latest completed model response
- * so users can trigger a stage-end quiz on demand instead of being quizzed every turn.
+ * Keep a single subtle `考考我` pill right beside Gemini's native action bar (`👍 👎 🔄 ⧉ ⋯`)
+ * on the latest completed model response, only inside learning-mode chats.
  */
 export function syncQuizButton(enabled: boolean, onQuiz: () => void): void {
   const existingWrap = document.getElementById('lh-quiz-btn-wrap')
@@ -310,6 +324,12 @@ export function syncQuizButton(enabled: boolean, onQuiz: () => void): void {
   }
   // Avoid duplicating if the latest response is already showing an active ask card.
   if (lastResp.querySelector('.lh-ask-card')) {
+    existingWrap?.remove()
+    return
+  }
+  // Only show `考考我` once Gemini's native action bar (`👍 👎 🔄 ⧉ ⋯`) has appeared after streaming ends.
+  const bar = findActionBarContainer(lastResp)
+  if (!bar) {
     existingWrap?.remove()
     return
   }
@@ -330,7 +350,8 @@ export function syncQuizButton(enabled: boolean, onQuiz: () => void): void {
     }
     wrap.appendChild(btn)
   }
-  if (wrap.parentElement !== lastResp) {
-    lastResp.appendChild(wrap)
+  wrap.classList.remove('lh-quiz-fallback')
+  if (wrap.parentElement !== bar) {
+    bar.appendChild(wrap)
   }
 }

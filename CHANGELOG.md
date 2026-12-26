@@ -1,5 +1,31 @@
 # Changelog
 
+## v3.0.0 — 2026-12-26
+
+### ✨ 新增功能
+- **实时 MCP 工具调用时间线（`src/mcpActivity.ts`）**：
+  - 在 Gemini 对话顶部原地渲染可折叠的实时调用过程（类似 IDE Agent 时间线），显示当前调用的工具名、参数摘要、输出meta、耗时与成功/失败状态，点击单行可展开简短返回预览。
+- **MCP 工具 `annotations` 权限声明（`mcp-tools/learn-mcp-tools.mjs`）**：
+  - `learn_get_active` 声明 `readOnlyHint: true` / `idempotentHint: true`；`learn_update_profile` 与 `learn_update_graph` 声明 `destructiveHint: false`，帮助减少客户端重复安全确认弹窗。
+- **抽屉错误边界（`DrawerErrorBoundary`）与双击自动居中**：
+  - 节点画布双击改为安全包围盒居中适配（防 `NaN` 与拖偏黑屏），抽屉外层包裹 React 错误边界，异常时展示具体错误信息与「恢复视图」按钮。
+
+### 🐞 修复与体验优化
+- **行内长公式单击直复制**：移除 `width >= 160` 误判逻辑，严格按 `.math-inline` / `.math-block` 判断；长行内公式（如化学方程式）不再出现遮挡文字的 `复制公式` 按钮，单击直接复制 LaTeX。
+- **`考考我` 按钮位置与时机重做**：
+  - 仅在已归入学习分类的对话中出现；
+  - 仅在输出完成且 Gemini 原生操作栏（`👍 👎 🔄 ⧉ ⋯`）渲染后出现，紧贴 `⋯` 右侧；
+  - 自动提示词改为关联拆分后的 `learn-quiz` Skill（不再提及 JSON）。
+- **修复跨标签页状态污染导致学科会话误显「普通对话」**：抽屉挂载和路由变化时强制按当前标签页真实 `chatId` 查询 `CHAT_SWITCHED`。
+- **修复新建对话标题变 `Google Gemini` 与归类丢失**：
+  - 新增 `isPlaceholderTitle()` 与 `pickBetterTitle()` 过滤占位标题，并在原生侧栏生成真实标题后自动回填；
+  - 新增原子 `UPDATE_CHAT_TITLES` 消息（走 `withFolderWriteLock()` 串行锁），彻底杜绝后台回填覆盖 `folders` / `chatIds`。
+- **修复首页显示上次旧节点与假跳转卡死**：空白 `/app` 首页不再展示上次会话的旧图谱；`navigateToGeminiChat()` 找不到原生 `<a>` 时改为正常加载避免 Angular 卡在伪造 URL。
+- **红色节点状态文案调整**：`可能快忘记` 改为更准确的 **`存在误区`**。
+- **热重载健壮性**：`DrawerApp.tsx` 统一使用 `safeSendMessage()` 包装全部 `chrome.runtime.sendMessage`，避免刷新扩展后旧标签页出现 `Extension context invalidated` 未捕获报错。
+
+---
+
 ## v2.0.0 — 2026-12-25
 
 ### ✨ 新增功能

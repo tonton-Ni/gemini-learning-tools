@@ -81,6 +81,19 @@ function writePendingFolderId(folderId: string | null): void {
   } catch { /* ignore storage errors */ }
 }
 
+function isPlaceholderTitle(title: string | undefined, chatId?: string): boolean {
+  if (!title) return true
+  const t = title.trim()
+  if (!t) return true
+  if (chatId && t === chatId) return true
+  return /^(google\s*gemini|gemini|新对话|未命名对话|当前对话|new\s*chat)$/i.test(t)
+}
+
+function cleanDocTitle(fallback = '新对话'): string {
+  const raw = (document.title || '').replace(/\s*-\s*(Google\s*)?Gemini.*$/i, '').trim()
+  return isPlaceholderTitle(raw) ? fallback : raw
+}
+
 function readKnownChatsSnapshot(): Set<string> {
   try {
     const raw = JSON.parse(sessionStorage.getItem(KNOWN_CHATS_KEY) ?? '[]') as unknown
@@ -97,6 +110,7 @@ export interface SidebarFolderController {
 export function createSidebarFolders(callbacks: {
   loadStore: () => Promise<FolderStore>
   saveStore: (next: FolderStore) => Promise<FolderStore>
+  updateTitles: (patches: Record<string, { title: string; url: string }>) => Promise<FolderStore>
   assignChat: (chatId: string, folderId: string | null, meta?: { title?: string; url?: string }) => Promise<FolderStore>
   onStartNewChatInFolder: (folderId: string) => void
 }): SidebarFolderController {
@@ -309,12 +323,25 @@ export function createSidebarFolders(callbacks: {
       }
     }
     const links = document.querySelectorAll<HTMLAnchorElement>('nav a[href*="/app/"], aside a[href*="/app/"], bard-sidenav a[href*="/app/"], side-navigation-content a[href*="/app/"]')
+    let titlePatch: Record<string, { title: string; url: string }> | null = null
     for (const link of links) {
       if (link.closest(`#${ROOT_ID}`)) continue
       const chatId = extractChatId(link.getAttribute('href') ?? '')
       if (!chatId) continue
       const rowWrapper = (link.closest('li, [role="listitem"], .conversation-items-container') as HTMLElement | null) ?? link
       rowWrapper.classList.toggle('lh-hist-hidden', store.hideCategorized === true && categorizedIds.has(chatId))
+
+      // Backfill real Gemini-generated titles once the native sidebar renders them (replaces "Google Gemini" / "新对话").
+      const entry = store.chatIndex[chatId]
+      if (entry && isPlaceholderTitle(entry.title, chatId)) {
+        const nativeTitle = (link.innerText || link.textContent || '').replace(/归类\s*$/, '').trim()
+        if (!isPlaceholderTitle(nativeTitle, chatId)) {
+          const absUrl = new URL(link.getAttribute('href') ?? `/app/${chatId}`, location.origin).href
+          if (!titlePatch) titlePatch = {}
+          titlePatch[chatId] = { title: nativeTitle, url: absUrl }
+        }
+      }
+
       if (link.dataset.lhHist === '1') continue
       link.dataset.lhHist = '1'
       const btn = document.createElement('button')
@@ -326,6 +353,17 @@ export function createSidebarFolders(callbacks: {
         openAssignPopup(btn, chatId, rawTitle, absUrl)
       }
       link.appendChild(btn)
+    }
+    if (titlePatch) {
+      const nextIndex = { ...store.chatIndex }
+      for (const [id, patch] of Object.entries(titlePatch)) {
+        const cur = nextIndex[id]
+        if (cur) nextIndex[id] = { ...cur, title: patch.title, url: patch.url }
+      }
+      store = { ...store, chatIndex: nextIndex }
+      render()
+      // Patch ONLY titles inside the background write lock so stale tab state never wipes folders/chatIds.
+      void callbacks.updateTitles(titlePatch).catch(() => {})
     }
   }
 
@@ -511,7 +549,7 @@ export function createSidebarFolders(callbacks: {
       const targetFolderId = pendingFolderId
       sawBlankAppPage = false
       clearPending()
-      const title = (document.title || '新对话').replace(/\s*-\s*Gemini.*$/i, '').trim() || '新对话'
+      const title = cleanDocTitle('新对话')
       void callbacks.assignChat(chatId, targetFolderId, { title, url: location.href }).then((saved) => {
         store = saved; render(); decorateNativeHistoryItems()
       })

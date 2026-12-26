@@ -31,6 +31,9 @@ const MATH_CSS = `
   border-radius: 8px;
   transition: background-color 120ms ease, outline-color 120ms ease;
 }
+.lh-math-inline-hover {
+  cursor: pointer !important;
+}
 `
 
 function findWidestMathContainer(target: HTMLElement): HTMLElement | null {
@@ -120,7 +123,9 @@ export function initMathCopy(): void {
   }
 
   const hideNow = (): void => {
-    if (activeEl) activeEl.classList.remove('lh-math-hover')
+    if (activeEl) {
+      activeEl.classList.remove('lh-math-hover', 'lh-math-inline-hover')
+    }
     activeEl = null
     activeLatex = ''
     btn.style.display = 'none'
@@ -131,21 +136,19 @@ export function initMathCopy(): void {
     hideTimer = window.setTimeout(hideNow, 220)
   }
 
-  const showFor = (el: HTMLElement): void => {
-    const latex = extractLatex(el)
-    if (!latex) return
-    cancelHide()
-    if (activeEl && activeEl !== el) activeEl.classList.remove('lh-math-hover')
-    activeEl = el
-    activeLatex = latex
-    el.classList.add('lh-math-hover')
+  const isBlockMath = (el: HTMLElement): boolean => {
+    if (el.matches('.math-block, .katex-display')) return true
+    if (el.matches('.math-inline') || el.closest('.math-inline')) return false
+    const cs = getComputedStyle(el)
+    return cs.display === 'block' || cs.display === 'flex'
+  }
 
+  const placePill = (el: HTMLElement, insideRight: boolean): void => {
     const rect = el.getBoundingClientRect()
     btn.style.display = 'block'
     const bw = btn.offsetWidth || 64
     const bh = btn.offsetHeight || 22
-    const isBlock = el.matches('.math-block, .katex-display') || rect.width >= 160
-    const left = isBlock
+    const left = insideRight
       ? Math.min(window.innerWidth - bw - 8, Math.max(8, rect.right - bw - 8))
       : Math.min(window.innerWidth - bw - 8, Math.max(8, rect.right + 6))
     const top = Math.min(
@@ -156,23 +159,66 @@ export function initMathCopy(): void {
     btn.style.top = `${top}px`
   }
 
+  const flashCopied = (el: HTMLElement, hideAfter: boolean): void => {
+    btn.textContent = '已复制 ✓'
+    btn.classList.add('lh-copied')
+    placePill(el, isBlockMath(el))
+    if (resetTimer !== undefined) clearTimeout(resetTimer)
+    resetTimer = window.setTimeout(() => {
+      btn.textContent = '复制公式'
+      btn.classList.remove('lh-copied')
+      if (hideAfter) btn.style.display = 'none'
+    }, 1100)
+  }
+
+  const showFor = (el: HTMLElement): void => {
+    const latex = extractLatex(el)
+    if (!latex) return
+    cancelHide()
+    if (activeEl && activeEl !== el) {
+      activeEl.classList.remove('lh-math-hover', 'lh-math-inline-hover')
+    }
+    activeEl = el
+    activeLatex = latex
+    el.classList.add('lh-math-hover')
+
+    if (isBlockMath(el)) {
+      btn.textContent = '复制公式'
+      btn.classList.remove('lh-copied')
+      placePill(el, true)
+    } else {
+      // Inline math: highlight only, no persistent copy button (click directly to copy).
+      el.classList.add('lh-math-inline-hover')
+      if (!btn.classList.contains('lh-copied')) {
+        btn.style.display = 'none'
+      }
+    }
+  }
+
   btn.addEventListener('pointerenter', cancelHide)
   btn.addEventListener('pointerleave', scheduleHide)
   btn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    if (!activeLatex) return
+    if (!activeLatex || !activeEl) return
+    const target = activeEl
     void copyText(activeLatex).then((ok) => {
-      if (!ok) return
-      btn.textContent = '已复制 ✓'
-      btn.classList.add('lh-copied')
-      if (resetTimer !== undefined) clearTimeout(resetTimer)
-      resetTimer = window.setTimeout(() => {
-        btn.textContent = '复制公式'
-        btn.classList.remove('lh-copied')
-      }, 1200)
+      if (ok) flashCopied(target, false)
     })
   })
+
+  document.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement | null
+    if (!target || target === btn || target.closest('#lh-drawer-host, #lh-folders-root')) return
+    const outer = findWidestMathContainer(target)
+    if (!outer || isBlockMath(outer)) return
+    const latex = extractLatex(outer)
+    if (!latex) return
+    e.stopPropagation()
+    void copyText(latex).then((ok) => {
+      if (ok) flashCopied(outer, true)
+    })
+  }, true)
 
   document.addEventListener('pointerover', (e) => {
     const target = e.target as HTMLElement | null
