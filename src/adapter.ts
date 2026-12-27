@@ -116,6 +116,7 @@ export function writeInputText(el: HTMLElement, text: string): void {
 export function submitMessage(text: string): boolean {
   const input = findInput()
   if (!input) return false
+  window.dispatchEvent(new CustomEvent('lh-mcp-reset-turn'))
   writeInputText(input, text)
   setTimeout(() => {
     const btn = findSendButton()
@@ -295,15 +296,31 @@ export function upgradeAskCards(onPick: (option: string) => void): void {
   }
 }
 
-function findActionBarContainer(resp: HTMLElement): HTMLElement | null {
-  const direct = resp.querySelector<HTMLElement>(
-    'message-actions .buttons-container-v2, message-actions .buttons-container, .response-container-footer .buttons-container, message-actions [role="group"]',
-  )
-  if (direct) return direct
+function findActionBarContainer(resp: HTMLElement): { bar: HTMLElement; after: Element | null } | null {
   const btns = Array.from(resp.querySelectorAll<HTMLButtonElement>('button[aria-label]'))
-  const anchor = btns.find(b => /more|更多/i.test(b.getAttribute('aria-label') ?? '') && !b.closest('#lh-quiz-btn-wrap'))
-    ?? btns.find(b => /copy|复制/i.test(b.getAttribute('aria-label') ?? '') && !b.closest('#lh-quiz-btn-wrap'))
-  return anchor?.parentElement ?? null
+    .filter(b => !b.closest('#lh-quiz-btn-wrap'))
+  const moreBtn = btns.find(b => /more|更多|show more|more options/i.test(b.getAttribute('aria-label') ?? ''))
+  const anyActionBtn = moreBtn
+    ?? btns.find(b => /good response|bad response|like|dislike|thumb|赞|踩|copy|复制|share|分享|redo|重新生成|regenerate/i.test(b.getAttribute('aria-label') ?? ''))
+  if (anyActionBtn) {
+    // Walk up until we reach the TRUE horizontal row that contains the whole `👍 👎 🔄 ⧉ ⋯` toolbar (>= 3 buttons).
+    let node: HTMLElement | null = anyActionBtn.parentElement
+    let directChild: Element = anyActionBtn
+    for (let depth = 0; depth < 6 && node && node !== resp; depth += 1) {
+      const count = node.querySelectorAll('button[aria-label]').length
+      const cs = getComputedStyle(node)
+      const isRow = cs.display.includes('flex') && cs.flexDirection !== 'column'
+      if (count >= 3 && isRow) {
+        return { bar: node, after: directChild }
+      }
+      directChild = node
+      node = node.parentElement
+    }
+  }
+  const direct = resp.querySelector<HTMLElement>(
+    'message-actions .buttons-container-v2, message-actions .buttons-container, .response-container-footer .buttons-container',
+  )
+  return direct ? { bar: direct, after: direct.lastElementChild } : null
 }
 
 /**
@@ -328,8 +345,8 @@ export function syncQuizButton(enabled: boolean, onQuiz: () => void): void {
     return
   }
   // Only show `考考我` once Gemini's native action bar (`👍 👎 🔄 ⧉ ⋯`) has appeared after streaming ends.
-  const bar = findActionBarContainer(lastResp)
-  if (!bar) {
+  const found = findActionBarContainer(lastResp)
+  if (!found) {
     existingWrap?.remove()
     return
   }
@@ -351,7 +368,12 @@ export function syncQuizButton(enabled: boolean, onQuiz: () => void): void {
     wrap.appendChild(btn)
   }
   wrap.classList.remove('lh-quiz-fallback')
+  const { bar, after } = found
   if (wrap.parentElement !== bar) {
-    bar.appendChild(wrap)
+    if (after && after.parentElement === bar && after.nextSibling) {
+      bar.insertBefore(wrap, after.nextSibling)
+    } else {
+      bar.appendChild(wrap)
+    }
   }
 }

@@ -43,6 +43,8 @@ interface SimNode {
   color: string
   isThread: boolean
   isFocus: boolean
+  pinned?: boolean
+  degree?: number
   nodeRef?: LearnGraphNode
   targetX?: number
   targetY?: number
@@ -68,7 +70,7 @@ const COLORS = {
   focusRingDeep: '#a78bfa',
   highlightEdge: '#a855f7',
   highlightNode: '#a855f7',
-  edgeDefault: 'rgba(148, 163, 184, 0.28)',
+  edgeDefault: 'rgba(148, 163, 184, 0.22)',
   edgeContrast: 'rgba(251, 146, 60, 0.42)',
   edgeThread: 'rgba(167, 139, 250, 0.34)',
   label: 'rgba(226, 232, 240, 0.86)',
@@ -95,6 +97,7 @@ function buildGraph(
   threads: readonly string[],
   focusNodeId: string | null,
   prevPositions: Map<string, { x: number; y: number }>,
+  pinnedIds: Set<string>,
 ): { nodes: SimNode[]; edges: SimEdge[] } {
   const nodes: SimNode[] = []
   const byId = new Map<string, SimNode>()
@@ -114,7 +117,7 @@ function buildGraph(
     if (existing !== undefined) return existing
     const prev = prevPositions.get(id)
     const angle = nodes.length * 2.39996
-    const dist = nodes.length === 0 ? 0 : 75 + Math.sqrt(nodes.length) * 42
+    const dist = nodes.length === 0 ? 0 : 72 + Math.sqrt(nodes.length) * 44
     const simNode: SimNode = {
       id,
       label: truncateLabel(label),
@@ -126,6 +129,8 @@ function buildGraph(
       color,
       isThread,
       isFocus: id === focusId,
+      pinned: pinnedIds.has(id),
+      degree: 0,
       ...(nodeRef !== undefined ? { nodeRef } : {}),
     }
     nodes.push(simNode)
@@ -301,6 +306,23 @@ function buildGraph(
     })
   }
 
+  // Scale node radius naturally by connection degree (like native Obsidian graph).
+  const deg = new Map<string, number>()
+  for (const edge of edges) {
+    deg.set(edge.source.id, (deg.get(edge.source.id) ?? 0) + 1)
+    deg.set(edge.target.id, (deg.get(edge.target.id) ?? 0) + 1)
+  }
+  for (const n of nodes) {
+    const d = deg.get(n.id) ?? 0
+    n.degree = d
+    const base = n.isThread
+      ? 4.8
+      : n.id === focusId
+        ? 8.5
+        : (n.nodeRef?.status === 'mastered' || n.nodeRef?.status === 'verified' ? 6.6 : 5.4)
+    n.r = base + Math.min(3.8, d * 0.65)
+  }
+
   return { nodes, edges }
 }
 
@@ -312,6 +334,9 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const positionsRef = useRef<Map<string, { x: number; y: number }>>(new Map())
+  const pinnedRef = useRef<Set<string>>(new Set())
+  const alphaRef = useRef<number>(1.0)
+  const topologyKeyRef = useRef<string>('')
   const viewRef = useRef<{ ox: number; oy: number; scale: number }>({ ox: 0, oy: 0, scale: 1 })
   const simRef = useRef<{ nodes: SimNode[]; edges: SimEdge[] }>({ nodes: [], edges: [] })
   const hoveredRef = useRef<SimNode | null>(null)
@@ -328,10 +353,15 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
   const challengeRef = useRef<readonly string[]>(challengeTargets ?? [])
   challengeRef.current = challengeTargets ?? []
 
-  // Rebuild graph structure whenever data or mode changes, preserving dragged positions.
+  // Rebuild graph structure whenever data or mode changes, preserving dragged/pinned positions.
   // Detect mastery color changes to trigger a brief pulse halo so progress is immediately visible.
   useEffect(() => {
-    const next = buildGraph(mode, rawNodes, threads, focusNodeId, positionsRef.current)
+    const next = buildGraph(mode, rawNodes, threads, focusNodeId, positionsRef.current, pinnedRef.current)
+    const topoKey = `${mode}:${next.nodes.length}:${next.edges.length}`
+    if (topoKey !== topologyKeyRef.current) {
+      topologyKeyRef.current = topoKey
+      alphaRef.current = 0.85
+    }
     const now = performance.now()
     for (const n of next.nodes) {
       if (n.isThread) continue
@@ -418,11 +448,12 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
       if (dragged !== null) {
         const world = toWorld(e.clientX, e.clientY)
         const dist = Math.hypot(world.x - dragged.node.x, world.y - dragged.node.y)
-        if (dist > 2) dragged.moved = true
+        if (dist > 3) dragged.moved = true
         dragged.node.x = world.x
         dragged.node.y = world.y
         dragged.node.vx = 0
         dragged.node.vy = 0
+        alphaRef.current = Math.max(alphaRef.current, 0.30)
         canvas.style.cursor = 'grabbing'
         return
       }
@@ -440,14 +471,33 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
 
     const onPointerUp = (e: PointerEvent): void => {
       const dragged = draggedRef.current
-      if (dragged !== null && !dragged.moved) {
-        // Select any clicked node (even isolated or placeholder nodes) without hiding the rest of the graph.
-        onSelectFocusRef.current(dragged.node.nodeRef?.id ?? dragged.node.id)
+      if (dragged !== null) {
+        if (!dragged.moved) {
+          // Select any clicked node (even isolated or placeholder nodes) without hiding the rest of the graph.
+          onSelectFocusRef.current(dragged.node.nodeRef?.id ?? dragged.node.id)
+        } else {
+          // Pin dragged node where the user dropped it so physics never pulls it back into a clump.
+          dragged.node.pinned = true
+          dragged.node.vx = 0
+          dragged.node.vy = 0
+          pinnedRef.current.add(dragged.node.id)
+        }
       }
       draggedRef.current = null
       panningRef.current = null
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
       canvas.style.cursor = hoveredRef.current !== null ? 'pointer' : 'grab'
+    }
+
+    const onContextMenu = (e: MouseEvent): void => {
+      const world = toWorld(e.clientX, e.clientY)
+      const hit = pickNode(world.x, world.y)
+      if (hit !== null && hit.pinned) {
+        e.preventDefault()
+        hit.pinned = false
+        pinnedRef.current.delete(hit.id)
+        alphaRef.current = Math.max(alphaRef.current, 0.35)
+      }
     }
 
     const onWheel = (e: WheelEvent): void => {
@@ -495,6 +545,7 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
     window.addEventListener('pointerup', onPointerUp)
     canvas.addEventListener('wheel', onWheel, { passive: false })
     canvas.addEventListener('dblclick', onDoubleClick)
+    canvas.addEventListener('contextmenu', onContextMenu)
 
     let rafId = 0
     const tick = (): void => {
@@ -502,47 +553,64 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
       const isSys = modeRef.current === 'sys'
       const draggedNode = draggedRef.current?.node ?? null
 
-      // Loose force-directed physics for BOTH modes so SYS is just as movable as DEEP.
-      // (SYS still seeds initial positions hierarchically on creation without snapping nodes back.)
-      const repulsion = 3800
-      for (let i = 0; i < nodes.length; i += 1) {
-        const a = nodes[i]
-        if (a === undefined) continue
-        for (let j = i + 1; j < nodes.length; j += 1) {
-          const b = nodes[j]
-          if (b === undefined) continue
-          let dx = b.x - a.x
-          let dy = b.y - a.y
-          let d2 = dx * dx + dy * dy
-          if (d2 < 1) { dx = 1; dy = 0; d2 = 1 }
-          const d = Math.sqrt(d2)
-          const force = repulsion / d2
-          const fx = (dx / d) * force
-          const fy = (dy / d) * force
-          if (a !== draggedNode) { a.vx -= fx; a.vy -= fy }
-          if (b !== draggedNode) { b.vx += fx; b.vy += fy }
+      // Native Obsidian-style d3-force cooling simulation (`alpha` decays cleanly to 0).
+      // Pinned nodes stay exactly where the user dropped them while neighbors relax smoothly.
+      const alpha = alphaRef.current
+      if (alpha >= 0.004) {
+        const repulsion = 5200
+        for (let i = 0; i < nodes.length; i += 1) {
+          const a = nodes[i]
+          if (a === undefined) continue
+          for (let j = i + 1; j < nodes.length; j += 1) {
+            const b = nodes[j]
+            if (b === undefined) continue
+            let dx = b.x - a.x
+            let dy = b.y - a.y
+            let d2 = dx * dx + dy * dy
+            if (d2 < 1) { dx = 1; dy = 0 }
+            const clampedD2 = Math.max(360, d2)
+            const d = Math.sqrt(Math.max(1, d2))
+            const force = (repulsion / clampedD2) * alpha
+            const fx = (dx / d) * force
+            const fy = (dy / d) * force
+            if (a !== draggedNode && !a.pinned) { a.vx -= fx; a.vy -= fy }
+            if (b !== draggedNode && !b.pinned) { b.vx += fx; b.vy += fy }
+          }
         }
-      }
-      for (const edge of edges) {
-        const a = edge.source
-        const b = edge.target
-        const dx = b.x - a.x
-        const dy = b.y - a.y
-        const d = Math.hypot(dx, dy) || 1
-        const rest = edge.kind === 'thread' ? 124 : (isSys ? 116 : 108)
-        const pull = (d - rest) * 0.026
-        const fx = (dx / d) * pull
-        const fy = (dy / d) * pull
-        if (a !== draggedNode) { a.vx += fx; a.vy += fy }
-        if (b !== draggedNode) { b.vx -= fx; b.vy -= fy }
-      }
-      for (const n of nodes) {
-        if (n === draggedNode) continue
-        const centerPull = n.isFocus ? 0.022 : 0.008
-        n.vx = (n.vx - n.x * centerPull) * 0.82
-        n.vy = (n.vy - n.y * centerPull) * 0.82
-        n.x += n.vx
-        n.y += n.vy
+        for (const edge of edges) {
+          const a = edge.source
+          const b = edge.target
+          const dx = b.x - a.x
+          const dy = b.y - a.y
+          const d = Math.hypot(dx, dy) || 1
+          const rest = edge.kind === 'thread' ? 112 : (isSys ? 104 : 98)
+          const pull = (d - rest) * 0.024 * alpha
+          const fx = (dx / d) * pull
+          const fy = (dy / d) * pull
+          if (a !== draggedNode && !a.pinned) { a.vx += fx; a.vy += fy }
+          if (b !== draggedNode && !b.pinned) { b.vx -= fx; b.vy -= fy }
+        }
+        const centerPull = 0.0042 * alpha
+        for (const n of nodes) {
+          if (n === draggedNode || n.pinned) {
+            n.vx = 0
+            n.vy = 0
+            continue
+          }
+          n.vx = (n.vx - n.x * centerPull) * 0.80
+          n.vy = (n.vy - n.y * centerPull) * 0.80
+          const spd = Math.hypot(n.vx, n.vy)
+          if (spd > 14) {
+            const k = 14 / spd
+            n.vx *= k
+            n.vy *= k
+          }
+          n.x += n.vx
+          n.y += n.vy
+        }
+        if (draggedNode === null) {
+          alphaRef.current = alpha * 0.968
+        }
       }
 
       // Persist coordinates so updates never scatter the graph.
@@ -606,7 +674,7 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
             : edge.kind === 'thread'
               ? COLORS.edgeThread
               : COLORS.edgeDefault
-          ctx.lineWidth = 1 / scale
+          ctx.lineWidth = 0.85 / scale
           ctx.globalAlpha = isDim ? (hasChallenge && !inChallenge ? 0.25 : 0.28) : 0.85
         }
         ctx.stroke()
@@ -693,8 +761,17 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
         ctx.fillStyle = fillColor
         ctx.fill()
 
-        ctx.fillStyle = isHovered ? COLORS.labelBright : (isDim ? COLORS.labelDim : COLORS.label)
-        ctx.fillText(n.label, n.x, n.y + radius + 5 / scale)
+        // Native Obsidian zoom text-fade: smoothly hide non-hovered/non-focus labels when zoomed far out.
+        const labelAlpha = (isHovered || n.isFocus)
+          ? 1
+          : (scale < 0.52 ? Math.max(0, (scale - 0.34) / 0.18) : 1)
+        if (labelAlpha > 0.02) {
+          ctx.save()
+          ctx.globalAlpha *= labelAlpha
+          ctx.fillStyle = isHovered ? COLORS.labelBright : (isDim ? COLORS.labelDim : COLORS.label)
+          ctx.fillText(n.label, n.x, n.y + radius + 5 / scale)
+          ctx.restore()
+        }
       }
 
       ctx.restore()
@@ -710,6 +787,7 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
       window.removeEventListener('pointerup', onPointerUp)
       canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('dblclick', onDoubleClick)
+      canvas.removeEventListener('contextmenu', onContextMenu)
     }
   }, [])
 

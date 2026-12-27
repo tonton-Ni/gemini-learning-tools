@@ -60,7 +60,7 @@ html.lh-drawer-pushed body {
   /* Make body the containing block for ALL of Gemini's position:fixed headers/composers.
      #lh-drawer-host and #lh-mode-picker sit directly under <html>, so they stay unaffected. */
   transform: translateZ(0) !important;
-  transition: width 160ms ease, max-width 160ms ease, margin-right 160ms ease;
+  transition: width 80ms ease-out, max-width 80ms ease-out, margin-right 80ms ease-out;
 }
 html.lh-drawer-pushed.lh-drawer-resizing body,
 html.lh-drawer-pushed.lh-drawer-resizing #lh-drawer-host {
@@ -125,6 +125,7 @@ export function createDrawerController(callbacks: {
     if (html.classList.contains('lh-drawer-pushed') !== activePush) {
       html.classList.toggle('lh-drawer-pushed', activePush)
     }
+    window.dispatchEvent(new CustomEvent('lh-drawer-layout'))
   }
 
   const applyVisualState = (): void => {

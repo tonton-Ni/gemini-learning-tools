@@ -1,4 +1,4 @@
-# Gemini Learn Bridge (`gemini-learning-tools` v3.0.0)
+# Gemini Learn Bridge (`gemini-learning-tools` v3.1.0)
 
 > A **zero-injection** Chrome Manifest V3 extension + three minimal MCP tools that turn `gemini.google.com` into a local-first learning workspace using your existing Gemini web quota.
 >
@@ -9,23 +9,25 @@
 
 ---
 
-## ✨ What's New in v3.0.0 / v3.0.0 更新亮点
+## ✨ What's New in v3.1.0 / v3.1.0 更新亮点
 
 See [CHANGELOG.md](CHANGELOG.md) for the full changelog.
 完整更新日志见 [CHANGELOG.md](CHANGELOG.md)。
 
-- **Live MCP tool-call timeline** (`src/mcpActivity.ts`) — shows active tool names, summaries, output metadata, and durations right in the chat flow.
-  **实时 MCP 工具调用时间线**（`src/mcpActivity.ts`）——在对话流中直接展示正在调用的工具名、参数摘要、输出元数据与耗时。
-- **MCP `annotations`** (`mcp-tools/learn-mcp-tools.mjs`) — marks `learn_get_active` as `readOnlyHint: true` and write tools as `destructiveHint: false`.
-  **MCP `annotations` 权限声明**（`mcp-tools/learn-mcp-tools.mjs`）——将 `learn_get_active` 标为只读、写入工具标为非破坏性，帮助减少重复确认弹窗。
-- **Smarter `考考我` quiz pill** — appears only in learning-folder chats, after streaming ends, right beside Gemini's native action bar, invoking the `learn-quiz` Skill.
-  **更克制的「考考我」按钮**——仅在学习分类对话输出完成后紧贴原生操作栏右侧出现，直接联动 `learn-quiz` Skill。
-- **True inline math click-to-copy** — long inline equations stay clean without overlapping buttons; click directly to copy LaTeX.
-  **行内长公式单击直复制**——长行内公式不再出现遮挡文字的按钮，悬浮淡蓝高亮后单击即可复制 LaTeX。
-- **Resilient folders & drawer** — atomic `UPDATE_CHAT_TITLES` backfill, per-tab `CHAT_SWITCHED` sync, fit-to-view double-click, `DrawerErrorBoundary`, and `safeSendMessage()` hot-reload safety.
-  **更稳定的分类与抽屉**——原子标题回填、按标签页真值同步、双击自动居中、错误边界保护与热重载防报错。
-- **Red mastery label updated** — changed from `可能快忘记` to `存在误区`.
-  **红色掌握度文案更新**——由 `可能快忘记` 调整为 `存在误区`。
+- **Obsidian-native graph physics** (`src/drawer/LearnGraph.tsx`) — adds `alpha` cooling, balanced cohesion, drag-to-pin (right-click to unpin), degree-scaled node radii, hairline edges, and zoom label fade.
+  **原生 Obsidian 风格星图物理**（`src/drawer/LearnGraph.tsx`）——加入 `alpha` 降温、均衡凝聚力场、拖放固定（右键解除）、按度数分级半径、细连线与远景标签淡出。
+- **Zero-lag MCP timeline alignment** (`src/mcpActivity.ts`, `src/drawer/mount.tsx`) — mounts strictly inside `.markdown-main-panel` (excluding `model-thoughts`), observes `document.body`, and syncs frame-by-frame during `Alt` push transitions.
+  **MCP 时间线零延迟对齐**（`src/mcpActivity.ts`、`src/drawer/mount.tsx`）——严格挂载到 `.markdown-main-panel` 正文列（排除 `model-thoughts`），监听 `document.body` 并在按 `Alt` 推开抽屉时逐帧同步。
+- **Precise turn jump overhaul** (`src/jumpToEvidence.ts`) — combines normalized substring and bigram matching across user/model turns, SPA settle guard, lazy history auto-scroll, and anti-snapback scroll lock.
+  **「跳转原对话」精准定位重做**（`src/jumpToEvidence.ts`）——采用规范化子串与 bigram 双级匹配（覆盖提问/回答配对轮次），带跨会话稳定等待、自动拉取上翻历史与防回弹锁定。
+- **Cleaner drawer & unified subject graph** (`src/drawer/DrawerApp.tsx`, `src/drawer/drawer.css`) — removes the backend memory log footer, fixes `来源片段` height at `168px` (scrollable), and shares one total subject graph across `Deep / Sys`.
+  **更清爽的抽屉与统一学科图谱**（`src/drawer/DrawerApp.tsx`、`src/drawer/drawer.css`）——移除底部后台记忆日志，固定「来源片段」高度为 `168px`，`Deep / Sys` 共享同一学科总图谱。
+- **Distraction-free block formula copy** (`src/mathCopy.ts`) — display equations no longer show `复制公式` or `已复制` pills; click directly to copy LaTeX with a brief green outline flash.
+  **行间公式无按钮直复制**（`src/mathCopy.ts`）——行间公式不再出现「复制公式」或「已复制」胶囊，单击直接复制 LaTeX 并以淡绿描边闪光反馈。
+- **Piggybacked `profileNote` in `learn_update_graph`** (`mcp-tools/learn-mcp-tools.mjs`) — updates `LEARNER_PROFILE.md` alongside graph patches in one tool call.
+  **`learn_update_graph` 顺手更新画像**（`mcp-tools/learn-mcp-tools.mjs`）——支持传入可选 `profileNote`，一次调用同步更新图谱与 `LEARNER_PROFILE.md`。
+- **Stricter `考考我` & plain-folder `+` fixes** (`src/adapter.ts`, `src/content.ts`, `src/sidebarFolders.ts`) — keeps `考考我` strictly to the right of `⋯` and prevents `Sys / Deep` flashes in non-learning folders.
+  **「考考我」定位与普通分类防闪烁**（`src/adapter.ts`、`src/content.ts`、`src/sidebarFolders.ts`）——确保「考考我」紧贴 `⋯` 右侧，并杜绝普通分类点 `+` 时闪现 `Sys / Deep`。
 
 ---
 
@@ -51,7 +53,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full changelog.
 ## Architecture / 架构
 
 ```text
-gemini.google.com (Chrome MV3 extension v3.0.0)
+gemini.google.com (Chrome MV3 extension v3.1.0)
   ├── Zero text modification in chat input / bubbles
   ├── Renders ask cards (+ skip), chem SVG, math copy, `考考我`, live MCP timeline
   ├── Writes local pointer: <workspaceRoot>/_learn_harness_active.json

@@ -105,6 +105,7 @@ export function registerLearnHarnessTools(server, z, options = {}) {
               misconceptions: state?.misconceptions ?? [],
               learnerProfilePath: profileFile,
               learnerProfile,
+              profileHint: '如观察到理解偏好、薄弱前置或易错习惯，直接在 learn_update_graph 传入 profileNote 即可顺手更新画像（不必另调一次工具）。',
               ...(pendingFork ? { pendingFork } : {}),
             }, null, 2),
           }],
@@ -200,6 +201,7 @@ export function registerLearnHarnessTools(server, z, options = {}) {
         })).describe('Array of MemoryPatch objects.'),
         userInput: z.string().optional().describe('Optional brief user question for provenance.'),
         assistantReply: z.string().optional().describe('Optional brief answer summary for provenance.'),
+        profileNote: z.string().optional().describe('Optional 1-line observation appended to root LEARNER_PROFILE.md (comprehension style, weak prereq, recurring blind spot).'),
       },
     },
     async (args) => {
@@ -225,8 +227,24 @@ export function registerLearnHarnessTools(server, z, options = {}) {
             patches: args?.patches ?? [],
           }),
         })
+        let profileUpdated = false
+        if (typeof args?.profileNote === 'string' && args.profileNote.trim()) {
+          const profileFile = path.join(cwd, 'LEARNER_PROFILE.md')
+          const base = fs.existsSync(profileFile)
+            ? fs.readFileSync(profileFile, 'utf8')
+            : DEFAULT_LEARNER_PROFILE
+          const date = new Date().toISOString().slice(0, 10)
+          const entry = `- [${date}] ${args.profileNote.trim()}`
+          if (!base.includes(entry)) {
+            const next = base.includes('## 近期观察日志')
+              ? `${base.trimEnd()}\n${entry}\n`
+              : `${base.trimEnd()}\n\n## 近期观察日志\n${entry}\n`
+            writeFileAtomic(profileFile, next)
+            profileUpdated = true
+          }
+        }
         const data = await res.json().catch(() => ({}))
-        return { content: [{ type: 'text', text: JSON.stringify({ ok: res.ok, status: res.status, cwd, ...data }) }] }
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: res.ok, status: res.status, cwd, profileUpdated, ...data }) }] }
       } catch (e) {
         return { content: [{ type: 'text', text: `Error: ${e?.message ?? String(e)}` }], isError: true }
       }

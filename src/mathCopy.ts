@@ -34,6 +34,13 @@ const MATH_CSS = `
 .lh-math-inline-hover {
   cursor: pointer !important;
 }
+.lh-math-copied {
+  background-color: rgba(34,197,94,0.16) !important;
+  outline: 1px solid rgba(74,222,128,0.62) !important;
+  outline-offset: 2px;
+  border-radius: 8px;
+  transition: background-color 140ms ease, outline-color 140ms ease;
+}
 `
 
 function findWidestMathContainer(target: HTMLElement): HTMLElement | null {
@@ -171,6 +178,15 @@ export function initMathCopy(): void {
     }, 1100)
   }
 
+  const flashBlockCopied = (el: HTMLElement): void => {
+    btn.style.display = 'none'
+    btn.classList.remove('lh-copied')
+    el.classList.remove('lh-math-copied')
+    void el.offsetWidth
+    el.classList.add('lh-math-copied')
+    window.setTimeout(() => { el.classList.remove('lh-math-copied') }, 900)
+  }
+
   const showFor = (el: HTMLElement): void => {
     const latex = extractLatex(el)
     if (!latex) return
@@ -180,18 +196,10 @@ export function initMathCopy(): void {
     }
     activeEl = el
     activeLatex = latex
-    el.classList.add('lh-math-hover')
-
-    if (isBlockMath(el)) {
-      btn.textContent = '复制公式'
-      btn.classList.remove('lh-copied')
-      placePill(el, true)
-    } else {
-      // Inline math: highlight only, no persistent copy button (click directly to copy).
-      el.classList.add('lh-math-inline-hover')
-      if (!btn.classList.contains('lh-copied')) {
-        btn.style.display = 'none'
-      }
+    el.classList.add('lh-math-hover', 'lh-math-inline-hover')
+    // Never show persistent "复制公式" or "已复制" pills inside display/block formulas.
+    if (!btn.classList.contains('lh-copied')) {
+      btn.style.display = 'none'
     }
   }
 
@@ -203,7 +211,9 @@ export function initMathCopy(): void {
     if (!activeLatex || !activeEl) return
     const target = activeEl
     void copyText(activeLatex).then((ok) => {
-      if (ok) flashCopied(target, false)
+      if (!ok) return
+      if (isBlockMath(target)) flashBlockCopied(target)
+      else flashCopied(target, false)
     })
   })
 
@@ -211,12 +221,14 @@ export function initMathCopy(): void {
     const target = e.target as HTMLElement | null
     if (!target || target === btn || target.closest('#lh-drawer-host, #lh-folders-root')) return
     const outer = findWidestMathContainer(target)
-    if (!outer || isBlockMath(outer)) return
+    if (!outer) return
     const latex = extractLatex(outer)
     if (!latex) return
     e.stopPropagation()
     void copyText(latex).then((ok) => {
-      if (ok) flashCopied(outer, true)
+      if (!ok) return
+      if (isBlockMath(outer)) flashBlockCopied(outer)
+      else flashCopied(outer, true)
     })
   }, true)
 

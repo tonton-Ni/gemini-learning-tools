@@ -174,7 +174,12 @@ const foldersUi = createSidebarFolders({
     title: meta?.title,
     url: meta?.url,
   }) as Promise<FolderStore>,
-  onStartNewChatInFolder: (folderId) => {
+  onStartNewChatInFolder: (folderId, enableLearn) => {
+    activeLearnState.enabled = enableLearn
+    inLearningFolder = enableLearn
+    drawer.setLearnEnabled(enableLearn)
+    syncModePickerVisibility()
+    syncActivePointer()
     safeSend({ type: 'FOLDER_NEW_CHAT', folderId })
   },
 })
@@ -253,6 +258,7 @@ function onUserSendTriggered(): void {
   if (pendingFork) {
     pendingForkedFrom = { chatId: pendingFork.sourceChatId, turnHash: pendingFork.sourceTurnHash }
   }
+  window.dispatchEvent(new CustomEvent('lh-mcp-reset-turn'))
   syncActivePointer()
 }
 
@@ -312,6 +318,9 @@ function checkChatRouteChanged(): void {
       }
       syncModePickerVisibility()
       syncActivePointer()
+      syncQuizButton(inLearningFolder && activeLearnState.enabled && extractChatId(location.pathname) !== null, () => {
+        submitMessage('考考我：请按「learn-quiz」Skill 的规则，围绕刚才学完的这个阶段出一道最能诊断盲区的核心题。')
+      })
     })
     .catch(() => {})
   foldersUi.mountAndSync()
@@ -484,7 +493,12 @@ chrome.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
   }
   if (msg.type === 'LEARN_STATE_CHANGED') {
     activeLearnState.enabled = msg.enableLearn
-    if (msg.cwd) activeLearnState.cwd = msg.cwd
+    if (msg.cwd) {
+      activeLearnState.cwd = msg.cwd
+      if (msg.enableLearn && extractChatId(location.pathname) !== null) {
+        inLearningFolder = true
+      }
+    }
     drawer.setLearnEnabled(msg.enableLearn)
     syncModePickerVisibility()
     syncActivePointer()
@@ -498,6 +512,11 @@ chrome.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
   }
   if (msg.type === 'FOLDERS_UPDATED') {
     foldersUi.setStore(msg.store)
+    const cid = extractChatId(location.pathname)
+    if (cid) {
+      const folder = msg.store.folders.find(f => f.chatIds.includes(cid))
+      inLearningFolder = Boolean(folder && folder.enableLearn !== false)
+    }
     sendResponse({ ok: true })
     return false
   }

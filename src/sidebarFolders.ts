@@ -112,7 +112,7 @@ export function createSidebarFolders(callbacks: {
   saveStore: (next: FolderStore) => Promise<FolderStore>
   updateTitles: (patches: Record<string, { title: string; url: string }>) => Promise<FolderStore>
   assignChat: (chatId: string, folderId: string | null, meta?: { title?: string; url?: string }) => Promise<FolderStore>
-  onStartNewChatInFolder: (folderId: string) => void
+  onStartNewChatInFolder: (folderId: string, enableLearn: boolean) => void
 }): SidebarFolderController {
   let store: FolderStore = { folders: [], chatIndex: {} }
   let initialized = false
@@ -443,7 +443,7 @@ export function createSidebarFolders(callbacks: {
         pendingFolderId = folder.id
         sawBlankAppPage = true
         writePendingFolderId(folder.id)
-        callbacks.onStartNewChatInFolder(folder.id)
+        callbacks.onStartNewChatInFolder(folder.id, folder.enableLearn !== false)
         render()
         triggerNativeNewChat()
       }

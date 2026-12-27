@@ -73,7 +73,7 @@
   font-size: 12px;
   line-height: 17px;
   transform: translateX(0);
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 80ms ease-out;
   overflow: hidden;
 }
 
@@ -321,47 +321,6 @@
   padding: 16px;
 }
 
-.lh-footer {
-  flex: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 6px 10px 8px;
-  background: #131314;
-  max-height: 124px;
-  overflow-y: auto;
-}
-
-.lh-footer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 3px;
-}
-
-.lh-footer-title {
-  font-size: 11px;
-  color: #848d9a;
-}
-
-.lh-log-line {
-  display: flex;
-  gap: 6px;
-  font-size: 11px;
-  line-height: 16px;
-  color: #9aa3b2;
-}
-
-.lh-log-time {
-  color: #6b7280;
-  font-variant-numeric: tabular-nums;
-  flex: none;
-}
-
-.lh-log-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .lh-toast {
   font-size: 11px;
   color: #93c5fd;
@@ -369,12 +328,19 @@
 }
 
 .lh-evidences {
-  flex: none;
+  flex: 0 0 168px;
+  height: 168px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   padding: 6px 10px 6px;
   background: #111214;
-  max-height: 156px;
   overflow-y: auto;
+}
+
+.lh-ev-empty {
+  color: #6b7280;
+  font-size: 11px;
+  padding: 14px 0;
+  text-align: center;
 }
 
 .lh-ev-head {

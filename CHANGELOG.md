@@ -1,5 +1,34 @@
 # Changelog
 
+## v3.1.0 — 2026-12-27
+
+### ✨ 新增与体验升级
+- **原生 Obsidian 风格星图物理（`src/drawer/LearnGraph.tsx`）**：
+  - 引入 `d3-force` 式 `alpha` 冷却机制与更均衡的斥力/边长/引力参数（不再松手就缩成一团，也不会过于松散）；
+  - 支持**拖到哪停到哪（Pinning）**，刷新数据仍保持固定位置，右键节点可解除固定重新自由浮动；
+  - 节点半径按连线度数自然分级，默认连线收细为 `0.85px`，拉远缩放时非聚焦标签平滑淡出。
+- **更干净稳定的抽屉布局（`src/drawer/DrawerApp.tsx`、`src/drawer/drawer.css`、`src/drawer/mount.tsx`）**：
+  - 移除底部「后台记忆日志」区域，将「来源片段」改为固定高度 `168px` 可滚动区域，切换节点不再引起上方星图跳动；
+  - `deep` 与 `sys` 模式统一共享当前学科总知识图谱（不再拆散节点）；
+  - 抽屉开合/推开过渡提速至 `80ms ease-out`，并在布局变化时派发 `lh-drawer-layout` 事件。
+- **`learn_update_graph` 支持顺手写入画像（`mcp-tools/learn-mcp-tools.mjs`）**：
+  - 新增可选 `profileNote` 参数，在更新图谱的同时可原子追加一行到项目根 `LEARNER_PROFILE.md`；`learn_get_active` 同步返回 `profileHint`。
+
+### 🐞 修复
+- **MCP 时间线零延迟精确对齐（`src/mcpActivity.ts`）**：
+  - 改为严格按优先级查找 `.markdown-main-panel` → `message-content .markdown` → `.markdown` 并排除 `model-thoughts`，直接挂载到正文列内实现 0ms CSS 同帧排版；
+  - `ResizeObserver` 改为监听 `document.body`，配合 `lh-drawer-layout` 逐帧同步消除按 `Alt` 推开抽屉时的 ≥0.3s 延迟；缓存渲染签名减少无谓重绘。
+- **「跳转原对话」精准定位轮次重写（`src/jumpToEvidence.ts`）**：
+  - 规范化 `你说/You said`、去重复、上下标转换，采用「精确子串 → 字符 bigram 重合度」双级匹配（覆盖提问与回答配对轮次，兼容 MCP 摘要）；
+  - 新增跨会话 SPA 切换等待、无效 `web-default` 拦截、向上自动滚顶拉取懒加载历史，以及命中后防回弹滚动锁定。
+- **行间公式无按钮直复制（`src/mathCopy.ts`）**：
+  - 行间（块级）公式不再显示「复制公式」按钮或「已复制 ✓」胶囊，悬浮高亮后单击直接复制 LaTeX 并以淡绿描边闪光提示；行内公式保留简洁提示。
+- **「考考我」对齐与普通分类防闪烁（`src/adapter.ts`、`src/content.ts`、`src/sidebarFolders.ts`）**：
+  - `findActionBarContainer()` 严格定位横向 flex 操作栏，确保「考考我」始终紧贴 `⋯` 右侧；
+  - 普通分类点击 `+` 新建对话时同步置位 `enableLearn=false`，杜绝 `Sys / Deep` 闪现。
+
+---
+
 ## v3.0.0 — 2026-12-26
 
 ### ✨ 新增功能

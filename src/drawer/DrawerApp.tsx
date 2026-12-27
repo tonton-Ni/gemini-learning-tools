@@ -20,12 +20,6 @@ interface ChallengeState {
   readonly failed_premises: readonly string[]
   readonly return_stack: readonly string[]
 }
-interface PatchEntry {
-  readonly timestamp: string
-  readonly mode: LearnMode
-  readonly op: string
-  readonly patch: unknown
-}
 interface LearnSnapshot {
   readonly cwd: string | null
   readonly hasData: boolean
@@ -33,14 +27,6 @@ interface LearnSnapshot {
   readonly challenge: ChallengeState | null
   readonly nodes: readonly LearnNode[]
   readonly threads: readonly string[]
-  readonly recentPatches: readonly PatchEntry[]
-}
-
-const OP_LABELS: Record<string, string> = {
-  upsert_node: '更新节点',
-  update_facet: '更新侧面',
-  add_thread: '新增支线',
-  add_misconception: '新增误区',
 }
 
 async function safeSendMessage<T>(msg: Record<string, unknown>): Promise<T | null> {
@@ -60,18 +46,6 @@ async function callApi(path: string, method: 'GET' | 'POST' = 'GET', body?: Reco
   })
   if (!res?.ok || !res.data) return null
   return (res.data.state ?? res.data) as LearnSnapshot
-}
-
-function patchClock(ts: string): string {
-  const m = /T(\d{2}:\d{2})/.exec(ts)
-  return m?.[1] ?? ts.slice(0, 5)
-}
-
-function patchTarget(patch: unknown): string {
-  if (patch && typeof patch === 'object' && 'id' in patch && typeof (patch as { id?: unknown }).id === 'string') {
-    return ` · ${(patch as { id: string }).id}`
-  }
-  return ''
 }
 
 interface EvidenceItem {
@@ -279,9 +253,11 @@ export function DrawerApp({
   }
 
   const effectiveMode: LearnMode = modeOverride ?? settings.mode
+  // Unified subject graph: `deep` and `sys` change Gemini's teaching style and graph layout,
+  // NOT which nodes belong to the subject's total knowledge graph.
   const modeNodes = useMemo(
-    () => (snap?.nodes ?? []).filter(n => n.modes.includes(effectiveMode)),
-    [snap?.nodes, effectiveMode],
+    () => snap?.nodes ?? [],
+    [snap?.nodes],
   )
   const modeThreads = useMemo(
     () => (effectiveMode === 'deep' ? (snap?.threads ?? []) : []),
@@ -358,11 +334,6 @@ export function DrawerApp({
     showToast('该节点尚未落盘，先提问学习后再改色')
   }
 
-  const undo = async () => {
-    const next = await callApi('/api/learn-memory/undo', 'POST', { cwd: activeCwd })
-    if (next) setSnap(next)
-  }
-
   const openNewWithMemory = async () => {
     const res = await safeSendMessage<{ ok?: boolean; data?: { contextBlock?: string } }>({
       type: 'API_REQUEST',
@@ -375,7 +346,6 @@ export function DrawerApp({
     await safeSendMessage({ type: 'OPEN_NEW_CHAT_WITH_MEMORY', text: prompt })
   }
 
-  const log = (snap?.recentPatches ?? []).slice(0, 5)
   const dots: Array<{ status: NodeStatus; color: string; title: string }> = [
     { status: 'exposed', color: '#f59e0b', title: '刚接触' },
     { status: 'familiar', color: '#3b82f6', title: '差不多懂了' },
@@ -569,13 +539,15 @@ export function DrawerApp({
             )}
           </div>
 
-          {focusId !== null && evidences.length > 0 && (
+          {focusId !== null && (
             <div className="lh-evidences">
               <div className="lh-ev-head">
                 <span>来源片段 ({evidences.length})</span>
                 <span style={{ color: '#6b7280' }}>{focusId}</span>
               </div>
-              {evidences.map((ev) => {
+              {evidences.length === 0 ? (
+                <div className="lh-ev-empty">暂无来源片段</div>
+              ) : evidences.map((ev) => {
                 const isOpen = expandedTurn === ev.turnHash
                 const dt = new Date(ev.ts)
                 const shortTime = `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
@@ -603,15 +575,21 @@ export function DrawerApp({
                           type="button"
                           className="lh-ev-btn"
                           onClick={() => {
+                            if (!ev.chatId || ev.chatId === 'web-default') {
+                              showToast('该片段未记录有效对话 ID')
+                              return
+                            }
+                            const fromChatId = extractChatId(location.pathname)
                             try {
                               sessionStorage.setItem(PENDING_JUMP_KEY, JSON.stringify({
                                 chatId: ev.chatId,
+                                fromChatId,
                                 userSnippet: ev.userSnippet,
                                 assistantSnippet: ev.assistantSnippet,
                                 ts: Date.now(),
                               }))
                             } catch { /* ignore */ }
-                            if (extractChatId(location.pathname) === ev.chatId) {
+                            if (fromChatId === ev.chatId) {
                               window.dispatchEvent(new CustomEvent('lh-jump-evidence'))
                               return
                             }
@@ -629,21 +607,6 @@ export function DrawerApp({
           )}
         </>
       )}
-
-      <footer className="lh-footer">
-        <div className="lh-footer-head">
-          <span className="lh-footer-title">后台记忆日志</span>
-          <button type="button" className="lh-ghost" disabled={log.length === 0} onClick={() => { void undo() }}>撤销最近一条</button>
-        </div>
-        {log.length === 0 ? (
-          <div style={{ color: '#6b7280', fontSize: '11px' }}>暂无记录</div>
-        ) : log.map((entry, idx) => (
-          <div key={`${entry.timestamp}-${entry.op}-${idx}`} className="lh-log-line">
-            <span className="lh-log-time">{patchClock(entry.timestamp)}</span>
-            <span className="lh-log-text">{entry.mode === 'deep' ? '深究' : '系统'} · {OP_LABELS[entry.op] ?? entry.op}{patchTarget(entry.patch)}</span>
-          </div>
-        ))}
-      </footer>
     </div>
   )
 }
