@@ -1,11 +1,13 @@
 /**
- * Interactive Obsidian-style cognitive graph powered by HTML5 Canvas 2D.
- * - `deep`: live force-directed star map (drag nodes with spring physics, pan, zoom, hover neighborhood focus).
- * - `sys`: structured layered hierarchy (prereqs -> focus -> next, contrasts alongside), also pannable, zoomable & draggable.
- * Colors directly encode mastery state; zero text clutter or boxed card borders.
+ * Interactive Obsidian-style cognitive graph powered by HTML5 Canvas 2D and the
+ * exact `d3-force` 3.0 simulation math (phyllotaxis seed, `1/d` many-body charge,
+ * degree-biased `forceLink`, `forceCollide`, `forceX/Y` center force, `alpha` cooling).
+ *
+ * Includes a subtle collapsed-by-default `力场` settings popover matching Obsidian's
+ * native controls (向心力 / 排斥力 / 链接力 / 链接距离 / 拖动后固定节点 / 重置).
  */
-import { useEffect, useRef } from 'react'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 
 export interface LearnGraphNode {
   readonly id: string
@@ -32,6 +34,30 @@ export interface LearnGraphProps {
   readonly onCycleFacet: (node: LearnGraphNode, facet: LearnGraphFacetName) => void
 }
 
+interface ForceConfig {
+  centerForce: number
+  repelForce: number
+  linkForce: number
+  linkDistance: number
+  pinOnDrag: boolean
+}
+
+const DEFAULT_FORCES: ForceConfig = {
+  centerForce: 0.055,
+  repelForce: 220,
+  linkForce: 0.72,
+  linkDistance: 88,
+  pinOnDrag: false,
+}
+
+const ALPHA_MIN = 0.001
+const ALPHA_DECAY = 1 - Math.pow(ALPHA_MIN, 1 / 300) // ~0.0228 (d3-force default)
+const VELOCITY_DECAY = 0.4 // d3-force default (factor = 0.6)
+const DISTANCE_MIN2 = 1
+const DISTANCE_MAX2 = 340 * 340
+const PHYLLOTAXIS_RADIUS = 10
+const PHYLLOTAXIS_ANGLE = Math.PI * (3 - Math.sqrt(5))
+
 interface SimNode {
   id: string
   label: string
@@ -39,15 +65,15 @@ interface SimNode {
   y: number
   vx: number
   vy: number
+  fx?: number
+  fy?: number
   r: number
+  degree: number
   color: string
   isThread: boolean
   isFocus: boolean
-  pinned?: boolean
-  degree?: number
+  dimAlpha: number
   nodeRef?: LearnGraphNode
-  targetX?: number
-  targetY?: number
 }
 
 interface SimEdge {
@@ -59,13 +85,13 @@ interface SimEdge {
 const FONT = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif'
 
 const COLORS = {
-  exposed: '#f59e0b',   // 橙色：刚接触
-  familiar: '#3b82f6',  // 蓝色：差不多懂了
-  mastered: '#22c55e',  // 绿色：完全掌握
-  fading: '#ef4444',    // 红色：可能快忘记了 / 有点不太清楚
-  unseen: '#64748b',    // 淡灰：纯占位未接触
-  thread: '#a78bfa',    // 柔紫：待拆支线
-  contrast: '#fb923c',  // 暖橙：对比概念
+  exposed: '#f59e0b',
+  familiar: '#3b82f6',
+  mastered: '#22c55e',
+  fading: '#ef4444',
+  unseen: '#64748b',
+  thread: '#a78bfa',
+  contrast: '#fb923c',
   focusRingSys: '#60a5fa',
   focusRingDeep: '#a78bfa',
   highlightEdge: '#a855f7',
@@ -91,19 +117,124 @@ function truncateLabel(text: string, max = 8): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean
 }
 
+function stepD3Force(
+  nodes: SimNode[],
+  edges: SimEdge[],
+  alpha: number,
+  forces: ForceConfig,
+): void {
+  const nLen = nodes.length
+
+  // 1. forceManyBody: inverse-square distance w = (strength * alpha) / d2 (true 1/d repulsion).
+  const chargeStrength = -forces.repelForce
+  for (let i = 0; i < nLen; i += 1) {
+    const a = nodes[i]
+    if (!a) continue
+    for (let j = i + 1; j < nLen; j += 1) {
+      const b = nodes[j]
+      if (!b) continue
+      let dx = b.x - a.x
+      let dy = b.y - a.y
+      let l2 = dx * dx + dy * dy
+      if (l2 >= DISTANCE_MAX2) continue
+      if (dx === 0) { dx = (i - j) * 1e-4 || 1e-4; l2 = dx * dx + dy * dy }
+      if (dy === 0) { dy = (j - i) * 1e-4 || 1e-4; l2 = dx * dx + dy * dy }
+      if (l2 < DISTANCE_MIN2) l2 = Math.sqrt(DISTANCE_MIN2 * l2)
+      const w = (chargeStrength * alpha) / l2
+      a.vx += dx * w
+      a.vy += dy * w
+      b.vx -= dx * w
+      b.vy -= dy * w
+    }
+  }
+
+  // 2. forceLink: verbatim d3-force degree-biased spring with velocity prediction.
+  for (const edge of edges) {
+    const s = edge.source
+    const t = edge.target
+    const sDeg = Math.max(1, s.degree)
+    const tDeg = Math.max(1, t.degree)
+    let dx = t.x + t.vx - s.x - s.vx
+    let dy = t.y + t.vy - s.y - s.vy
+    if (dx === 0 && dy === 0) dx = 1e-4
+    const d = Math.hypot(dx, dy) || 1e-6
+    const dist = edge.kind === 'thread' ? forces.linkDistance * 1.12 : forces.linkDistance
+    const bias = sDeg / (sDeg + tDeg)
+    const strength = forces.linkForce / Math.min(sDeg, tDeg)
+    const l = ((d - dist) / d) * alpha * strength
+    t.vx -= dx * l * bias
+    t.vy -= dy * l * bias
+    s.vx += dx * l * (1 - bias)
+    s.vy += dy * l * (1 - bias)
+  }
+
+  // 3. forceCollide: soft separation so circles and labels never stack.
+  for (let i = 0; i < nLen; i += 1) {
+    const a = nodes[i]
+    if (!a) continue
+    const aFixed = a.fx !== undefined && a.fy !== undefined
+    for (let j = i + 1; j < nLen; j += 1) {
+      const b = nodes[j]
+      if (!b) continue
+      const bFixed = b.fx !== undefined && b.fy !== undefined
+      if (aFixed && bFixed) continue
+      const minDist = a.r + b.r + 22
+      let dx = b.x + b.vx - a.x - a.vx
+      let dy = b.y + b.vy - a.y - a.vy
+      const d = Math.hypot(dx, dy)
+      if (d >= minDist) continue
+      if (d === 0) dx = 1e-3
+      const push = ((minDist - d) / (d || 1)) * 0.35
+      const px = dx * push
+      const py = dy * push
+      if (!aFixed && !bFixed) {
+        a.vx -= px * 0.5
+        a.vy -= py * 0.5
+        b.vx += px * 0.5
+        b.vy += py * 0.5
+      } else if (!aFixed) {
+        a.vx -= px
+        a.vy -= py
+      } else {
+        b.vx += px
+        b.vy += py
+      }
+    }
+  }
+
+  // 4. forceX(0) + forceY(0) (Obsidian Center Force) + velocityDecay integration.
+  const damp = 1 - VELOCITY_DECAY
+  for (const n of nodes) {
+    if (n.fx !== undefined && n.fy !== undefined) {
+      n.x = n.fx
+      n.y = n.fy
+      n.vx = 0
+      n.vy = 0
+      continue
+    }
+    n.vx += (0 - n.x) * forces.centerForce * alpha
+    n.vy += (0 - n.y) * forces.centerForce * alpha
+    n.vx *= damp
+    n.vy *= damp
+    n.x += n.vx
+    n.y += n.vy
+  }
+}
+
 function buildGraph(
   mode: 'sys' | 'deep',
   rawNodes: readonly LearnGraphNode[],
   threads: readonly string[],
   focusNodeId: string | null,
   prevPositions: Map<string, { x: number; y: number }>,
-  pinnedIds: Set<string>,
-): { nodes: SimNode[]; edges: SimEdge[] } {
+  pinnedMap: Map<string, { x: number; y: number }>,
+): { nodes: SimNode[]; edges: SimEdge[]; hasNewNode: boolean } {
   const nodes: SimNode[] = []
   const byId = new Map<string, SimNode>()
   const edges: SimEdge[] = []
   const edgeKeys = new Set<string>()
   const focusId = rawNodes.find(n => n.id === focusNodeId)?.id ?? rawNodes[0]?.id ?? null
+  let hasNewNode = false
 
   const ensureNode = (
     id: string,
@@ -115,22 +246,27 @@ function buildGraph(
   ): SimNode => {
     const existing = byId.get(id)
     if (existing !== undefined) return existing
+    const pinned = pinnedMap.get(id)
     const prev = prevPositions.get(id)
-    const angle = nodes.length * 2.39996
-    const dist = nodes.length === 0 ? 0 : 72 + Math.sqrt(nodes.length) * 44
+    if (!pinned && !prev) hasNewNode = true
+    // Exact d3-force phyllotaxis initial seed.
+    const idx = nodes.length
+    const radius = PHYLLOTAXIS_RADIUS * Math.sqrt(0.5 + idx)
+    const angle = idx * PHYLLOTAXIS_ANGLE
     const simNode: SimNode = {
       id,
       label: truncateLabel(label),
-      x: prev?.x ?? Math.cos(angle) * dist,
-      y: prev?.y ?? Math.sin(angle) * dist,
+      x: pinned?.x ?? prev?.x ?? radius * Math.cos(angle),
+      y: pinned?.y ?? prev?.y ?? radius * Math.sin(angle),
       vx: 0,
       vy: 0,
+      ...(pinned ? { fx: pinned.x, fy: pinned.y } : {}),
       r,
+      degree: 0,
       color,
       isThread,
       isFocus: id === focusId,
-      pinned: pinnedIds.has(id),
-      degree: 0,
+      dimAlpha: 1,
       ...(nodeRef !== undefined ? { nodeRef } : {}),
     }
     nodes.push(simNode)
@@ -151,7 +287,7 @@ function buildGraph(
   }
 
   for (const n of rawNodes) {
-    ensureNode(n.id, n.id, colorForNode(n), n.id === focusId ? 9.5 : (n.status === 'mastered' || n.status === 'verified' ? 7.2 : 5.8), false, n)
+    ensureNode(n.id, n.id, colorForNode(n), 6, false, n)
   }
 
   for (const n of rawNodes) {
@@ -171,8 +307,7 @@ function buildGraph(
     }
   }
 
-  // Transitive reduction in SYS mode: if A -> ... -> C exists via >= 2 directed hops,
-  // drop the redundant direct edge A -> C so only the cleanest dependency chain shows.
+  // Transitive reduction in SYS mode keeps dependency chains crisp.
   if (mode === 'sys') {
     const directedAdj = new Map<string, string[]>()
     for (const edge of edges) {
@@ -185,7 +320,7 @@ function buildGraph(
       const queue: string[] = []
       const visited = new Set<string>([startId])
       for (const nextId of directedAdj.get(startId) ?? []) {
-        if (nextId === goalId) continue // skip direct edge startId -> goalId
+        if (nextId === goalId) continue
         if (!visited.has(nextId)) {
           visited.add(nextId)
           queue.push(nextId)
@@ -224,118 +359,50 @@ function buildGraph(
     }
   }
 
-  // In SYS mode, compute clean hierarchical target positions (layer by dependency depth).
-  if (mode === 'sys' && nodes.length > 0) {
-    const depth = new Map<string, number>()
-    const rawById = new Map<string, LearnGraphNode>()
-    for (const n of rawNodes) rawById.set(n.id, n)
-
-    // Place focus at layer 0, its prereqs at -1, its next/reverse-prereqs at +1, contrasts beside it at layer 0.
-    const contrastSet = new Set<string>()
-    if (focusId !== null) {
-      depth.set(focusId, 0)
-      const fNode = rawById.get(focusId)
-      for (const p of fNode?.prereqs ?? []) depth.set(p, -1)
-      for (const nx of fNode?.next ?? []) depth.set(nx, 1)
-      for (const c of fNode?.contrasts ?? []) {
-        depth.set(c, 0)
-        contrastSet.add(c)
-      }
-      for (const n of rawNodes) {
-        if ((n.prereqs ?? []).includes(focusId) && !depth.has(n.id)) depth.set(n.id, 1)
-      }
-    }
-
-    // Relax remaining connected nodes into layers.
-    for (let pass = 0; pass < 3; pass += 1) {
-      for (const edge of edges) {
-        if (edge.kind === 'contrast') continue
-        const sd = depth.get(edge.source.id)
-        const td = depth.get(edge.target.id)
-        if (sd !== undefined && td === undefined) depth.set(edge.target.id, sd + 1)
-        else if (td !== undefined && sd === undefined) depth.set(edge.source.id, td - 1)
-      }
-    }
-
-    const layers = new Map<number, SimNode[]>()
-    for (const n of nodes) {
-      const layer = depth.get(n.id) ?? 2
-      const bucket = layers.get(layer) ?? []
-      bucket.push(n)
-      layers.set(layer, bucket)
-    }
-
-    const sortedLayers = [...layers.keys()].sort((a, b) => a - b)
-    const rowGap = 92
-    const colGap = 110
-    const midIndex = (sortedLayers.length - 1) / 2
-    sortedLayers.forEach((layer, rowIndex) => {
-      const list = layers.get(layer) ?? []
-      // Put focus in the center and contrast nodes to its right.
-      list.sort((a, b) => {
-        if (a.id === focusId) return -1
-        if (b.id === focusId) return 1
-        if (contrastSet.has(a.id) && !contrastSet.has(b.id)) return 1
-        if (!contrastSet.has(a.id) && contrastSet.has(b.id)) return -1
-        return a.id.localeCompare(b.id)
-      })
-      const targetY = (rowIndex - midIndex) * rowGap
-      if (layer === 0 && focusId !== null) {
-        const others = list.filter(item => item.id !== focusId)
-        const fItem = list.find(item => item.id === focusId)
-        if (fItem !== undefined) {
-          fItem.targetX = 0
-          fItem.targetY = targetY
-          if (!prevPositions.has(fItem.id)) { fItem.x = 0; fItem.y = targetY }
-        }
-        others.forEach((item, idx) => {
-          const offset = contrastSet.has(item.id) ? 128 + idx * 96 : -128 - idx * 96
-          item.targetX = offset
-          item.targetY = targetY
-          if (!prevPositions.has(item.id)) { item.x = offset; item.y = targetY }
-        })
-      } else {
-        const span = (list.length - 1) * colGap
-        list.forEach((item, idx) => {
-          const tx = idx * colGap - span / 2
-          item.targetX = tx
-          item.targetY = targetY
-          if (!prevPositions.has(item.id)) { item.x = tx; item.y = targetY }
-        })
-      }
-    })
-  }
-
-  // Scale node radius naturally by connection degree (like native Obsidian graph).
-  const deg = new Map<string, number>()
+  // Compute node degree for both degree-biased link force and Obsidian-style node sizing.
   for (const edge of edges) {
-    deg.set(edge.source.id, (deg.get(edge.source.id) ?? 0) + 1)
-    deg.set(edge.target.id, (deg.get(edge.target.id) ?? 0) + 1)
+    edge.source.degree += 1
+    edge.target.degree += 1
   }
   for (const n of nodes) {
-    const d = deg.get(n.id) ?? 0
-    n.degree = d
     const base = n.isThread
       ? 4.8
       : n.id === focusId
         ? 8.5
         : (n.nodeRef?.status === 'mastered' || n.nodeRef?.status === 'verified' ? 6.6 : 5.4)
-    n.r = base + Math.min(3.8, d * 0.65)
+    n.r = base + Math.min(3.8, n.degree * 0.65)
   }
 
-  return { nodes, edges }
+  return { nodes, edges, hasNewNode }
 }
 
-/**
- * Interactive Obsidian-style Canvas graph for both `deep` and `sys` modes.
- */
+const SLIDER_ROW_STYLE: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '3px',
+}
+
+const SLIDER_LABEL_STYLE: CSSProperties = {
+  display: 'flex',
+  justifyContent: 'space-between',
+  fontSize: '11px',
+  color: '#cbd5e1',
+}
+
 export function LearnGraph(props: LearnGraphProps): ReactNode {
   const { mode, nodes: rawNodes, focusNodeId, threads, labelFontSize = 11, challengeTargets, onSelectFocus } = props
+  const [showForces, setShowForces] = useState(false)
+  const [forces, setForces] = useState<ForceConfig>(DEFAULT_FORCES)
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const positionsRef = useRef<Map<string, { x: number; y: number }>>(new Map())
-  const pinnedRef = useRef<Set<string>>(new Set())
+  const pinnedRef = useRef<Map<string, { x: number; y: number }>>(new Map())
+  const forcesRef = useRef<ForceConfig>(DEFAULT_FORCES)
+  forcesRef.current = forces
+
   const alphaRef = useRef<number>(1.0)
+  const alphaTargetRef = useRef<number>(0)
   const topologyKeyRef = useRef<string>('')
   const viewRef = useRef<{ ox: number; oy: number; scale: number }>({ ox: 0, oy: 0, scale: 1 })
   const simRef = useRef<{ nodes: SimNode[]; edges: SimEdge[] }>({ nodes: [], edges: [] })
@@ -353,15 +420,39 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
   const challengeRef = useRef<readonly string[]>(challengeTargets ?? [])
   challengeRef.current = challengeTargets ?? []
 
-  // Rebuild graph structure whenever data or mode changes, preserving dragged/pinned positions.
-  // Detect mastery color changes to trigger a brief pulse halo so progress is immediately visible.
+  const updateForce = <K extends keyof ForceConfig>(key: K, value: ForceConfig[K]): void => {
+    setForces(prev => ({ ...prev, [key]: value }))
+    alphaRef.current = Math.max(alphaRef.current, 0.45)
+  }
+
+  const resetForces = (): void => {
+    setForces(DEFAULT_FORCES)
+    pinnedRef.current.clear()
+    for (const n of simRef.current.nodes) {
+      n.fx = undefined
+      n.fy = undefined
+    }
+    alphaRef.current = 0.9
+    alphaTargetRef.current = 0
+  }
+
+  // Rebuild graph structure whenever data or mode changes, preserving settled & pinned coords.
   useEffect(() => {
     const next = buildGraph(mode, rawNodes, threads, focusNodeId, positionsRef.current, pinnedRef.current)
     const topoKey = `${mode}:${next.nodes.length}:${next.edges.length}`
-    if (topoKey !== topologyKeyRef.current) {
-      topologyKeyRef.current = topoKey
-      alphaRef.current = 0.85
+    if (next.hasNewNode) {
+      // Pre-warm fresh topologies silently so the star map opens gracefully formed.
+      let warmAlpha = 1.0
+      for (let i = 0; i < 45; i += 1) {
+        stepD3Force(next.nodes, next.edges, warmAlpha, forcesRef.current)
+        warmAlpha += (0 - warmAlpha) * ALPHA_DECAY
+      }
+      alphaRef.current = Math.max(alphaRef.current, warmAlpha)
+    } else if (topoKey !== topologyKeyRef.current) {
+      alphaRef.current = Math.max(alphaRef.current, 0.55)
     }
+    topologyKeyRef.current = topoKey
+
     const now = performance.now()
     for (const n of next.nodes) {
       if (n.isThread) continue
@@ -371,10 +462,9 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
       }
       prevColorsRef.current.set(n.id, n.color)
     }
-    simRef.current = next
+    simRef.current = { nodes: next.nodes, edges: next.edges }
   }, [mode, rawNodes, threads, focusNodeId])
 
-  // Main animation + interaction loop.
   useEffect(() => {
     const canvas = canvasRef.current
     const container = containerRef.current
@@ -413,9 +503,7 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
       let best: SimNode | null = null
       let bestDist = Infinity
       for (const n of simRef.current.nodes) {
-        const dx = wx - n.x
-        const dy = wy - n.y
-        const d = Math.hypot(dx, dy)
+        const d = Math.hypot(wx - n.x, wy - n.y)
         if (d <= n.r + hitPad && d < bestDist) {
           best = n
           bestDist = d
@@ -430,6 +518,8 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
       const world = toWorld(e.clientX, e.clientY)
       const hit = pickNode(world.x, world.y)
       if (hit !== null) {
+        hit.fx = hit.x
+        hit.fy = hit.y
         draggedRef.current = { node: hit, moved: false }
         hoveredRef.current = hit
       } else {
@@ -448,12 +538,17 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
       if (dragged !== null) {
         const world = toWorld(e.clientX, e.clientY)
         const dist = Math.hypot(world.x - dragged.node.x, world.y - dragged.node.y)
-        if (dist > 3) dragged.moved = true
+        if (dist > 3) {
+          dragged.moved = true
+          alphaTargetRef.current = 0.3
+          alphaRef.current = Math.max(alphaRef.current, 0.35)
+        }
+        dragged.node.fx = world.x
+        dragged.node.fy = world.y
         dragged.node.x = world.x
         dragged.node.y = world.y
         dragged.node.vx = 0
         dragged.node.vy = 0
-        alphaRef.current = Math.max(alphaRef.current, 0.30)
         canvas.style.cursor = 'grabbing'
         return
       }
@@ -472,15 +567,22 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
     const onPointerUp = (e: PointerEvent): void => {
       const dragged = draggedRef.current
       if (dragged !== null) {
+        alphaTargetRef.current = 0
         if (!dragged.moved) {
-          // Select any clicked node (even isolated or placeholder nodes) without hiding the rest of the graph.
+          if (!pinnedRef.current.has(dragged.node.id)) {
+            dragged.node.fx = undefined
+            dragged.node.fy = undefined
+          }
           onSelectFocusRef.current(dragged.node.nodeRef?.id ?? dragged.node.id)
+        } else if (forcesRef.current.pinOnDrag) {
+          dragged.node.fx = dragged.node.x
+          dragged.node.fy = dragged.node.y
+          pinnedRef.current.set(dragged.node.id, { x: dragged.node.x, y: dragged.node.y })
         } else {
-          // Pin dragged node where the user dropped it so physics never pulls it back into a clump.
-          dragged.node.pinned = true
-          dragged.node.vx = 0
-          dragged.node.vy = 0
-          pinnedRef.current.add(dragged.node.id)
+          // Authentic Obsidian elastic release: node settles naturally back with connected neighbors.
+          dragged.node.fx = undefined
+          dragged.node.fy = undefined
+          pinnedRef.current.delete(dragged.node.id)
         }
       }
       draggedRef.current = null
@@ -492,10 +594,11 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
     const onContextMenu = (e: MouseEvent): void => {
       const world = toWorld(e.clientX, e.clientY)
       const hit = pickNode(world.x, world.y)
-      if (hit !== null && hit.pinned) {
+      if (hit !== null && pinnedRef.current.has(hit.id)) {
         e.preventDefault()
-        hit.pinned = false
         pinnedRef.current.delete(hit.id)
+        hit.fx = undefined
+        hit.fy = undefined
         alphaRef.current = Math.max(alphaRef.current, 0.35)
       }
     }
@@ -551,74 +654,18 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
     const tick = (): void => {
       const { nodes, edges } = simRef.current
       const isSys = modeRef.current === 'sys'
-      const draggedNode = draggedRef.current?.node ?? null
 
-      // Native Obsidian-style d3-force cooling simulation (`alpha` decays cleanly to 0).
-      // Pinned nodes stay exactly where the user dropped them while neighbors relax smoothly.
-      const alpha = alphaRef.current
-      if (alpha >= 0.004) {
-        const repulsion = 5200
-        for (let i = 0; i < nodes.length; i += 1) {
-          const a = nodes[i]
-          if (a === undefined) continue
-          for (let j = i + 1; j < nodes.length; j += 1) {
-            const b = nodes[j]
-            if (b === undefined) continue
-            let dx = b.x - a.x
-            let dy = b.y - a.y
-            let d2 = dx * dx + dy * dy
-            if (d2 < 1) { dx = 1; dy = 0 }
-            const clampedD2 = Math.max(360, d2)
-            const d = Math.sqrt(Math.max(1, d2))
-            const force = (repulsion / clampedD2) * alpha
-            const fx = (dx / d) * force
-            const fy = (dy / d) * force
-            if (a !== draggedNode && !a.pinned) { a.vx -= fx; a.vy -= fy }
-            if (b !== draggedNode && !b.pinned) { b.vx += fx; b.vy += fy }
-          }
-        }
-        for (const edge of edges) {
-          const a = edge.source
-          const b = edge.target
-          const dx = b.x - a.x
-          const dy = b.y - a.y
-          const d = Math.hypot(dx, dy) || 1
-          const rest = edge.kind === 'thread' ? 112 : (isSys ? 104 : 98)
-          const pull = (d - rest) * 0.024 * alpha
-          const fx = (dx / d) * pull
-          const fy = (dy / d) * pull
-          if (a !== draggedNode && !a.pinned) { a.vx += fx; a.vy += fy }
-          if (b !== draggedNode && !b.pinned) { b.vx -= fx; b.vy -= fy }
-        }
-        const centerPull = 0.0042 * alpha
-        for (const n of nodes) {
-          if (n === draggedNode || n.pinned) {
-            n.vx = 0
-            n.vy = 0
-            continue
-          }
-          n.vx = (n.vx - n.x * centerPull) * 0.80
-          n.vy = (n.vy - n.y * centerPull) * 0.80
-          const spd = Math.hypot(n.vx, n.vy)
-          if (spd > 14) {
-            const k = 14 / spd
-            n.vx *= k
-            n.vy *= k
-          }
-          n.x += n.vx
-          n.y += n.vy
-        }
-        if (draggedNode === null) {
-          alphaRef.current = alpha * 0.968
-        }
+      // Exact d3-force alpha cooling loop.
+      const target = alphaTargetRef.current
+      if (alphaRef.current >= ALPHA_MIN || target > 0) {
+        alphaRef.current += (target - alphaRef.current) * ALPHA_DECAY
+        stepD3Force(nodes, edges, alphaRef.current, forcesRef.current)
       }
 
-      // Persist coordinates so updates never scatter the graph.
       for (const n of nodes) {
         positionsRef.current.set(n.id, { x: n.x, y: n.y })
       }
 
-      // Render Obsidian-style graph.
       ctx.clearRect(0, 0, width, height)
       const { ox, oy, scale } = viewRef.current
       ctx.save()
@@ -635,7 +682,6 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
         }
       }
 
-      // P3 active challenge subgraph: highlight target_nodes + 1-hop deps; dim the rest to ~35%.
       const challengeTargetsList = challengeRef.current
       const hasChallenge = challengeTargetsList.length > 0
       const challengeSet = new Set<string>()
@@ -647,14 +693,20 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
         }
       }
 
-      // Draw edges: keep all nodes and links visible regardless of selection;
-      // only soften non-neighbors while actively hovering or outside active challenge.
+      // Smoothly lerp node dimming opacity (~120ms feel).
+      for (const n of nodes) {
+        const isNeighbor = hovered !== null && neighborIds.has(n.id)
+        const inChallenge = !hasChallenge || challengeSet.has(n.id)
+        const want = (hovered !== null && !isNeighbor) ? 0.25 : (!inChallenge ? 0.35 : 1)
+        n.dimAlpha += (want - n.dimAlpha) * 0.22
+      }
+
       for (const edge of edges) {
         const isActive = hovered !== null
           && (edge.source.id === hovered.id || edge.target.id === hovered.id)
         const isFocusEdge = edge.source.isFocus || edge.target.isFocus
         const inChallenge = !hasChallenge || (challengeSet.has(edge.source.id) && challengeSet.has(edge.target.id))
-        const isDim = (hovered !== null && !isActive) || !inChallenge
+        const edgeOpacity = Math.min(edge.source.dimAlpha, edge.target.dimAlpha)
         ctx.beginPath()
         ctx.moveTo(edge.source.x, edge.source.y)
         ctx.lineTo(edge.target.x, edge.target.y)
@@ -665,9 +717,9 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
           ctx.lineWidth = 1.6 / scale
           ctx.globalAlpha = 0.95
         } else if (isFocusEdge && hovered === null && inChallenge) {
-          ctx.strokeStyle = isSys ? 'rgba(96, 165, 250, 0.5)' : 'rgba(168, 85, 247, 0.48)'
-          ctx.lineWidth = 1.2 / scale
-          ctx.globalAlpha = 0.9
+          ctx.strokeStyle = isSys ? 'rgba(96, 165, 250, 0.48)' : 'rgba(168, 85, 247, 0.46)'
+          ctx.lineWidth = 1.15 / scale
+          ctx.globalAlpha = 0.9 * edgeOpacity
         } else {
           ctx.strokeStyle = edge.kind === 'contrast'
             ? COLORS.edgeContrast
@@ -675,13 +727,10 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
               ? COLORS.edgeThread
               : COLORS.edgeDefault
           ctx.lineWidth = 0.85 / scale
-          ctx.globalAlpha = isDim ? (hasChallenge && !inChallenge ? 0.25 : 0.28) : 0.85
+          ctx.globalAlpha = 0.85 * edgeOpacity
         }
         ctx.stroke()
 
-        // Directed arrowheads:
-        // - SYS: foundation -> main content (`prereq`, `next`); `contrast` stays undirected.
-        // - DEEP: exploration direction (`next`); `contrast` / `thread` / self-linked stay undirected.
         const showArrow = isSys
           ? (edge.kind === 'prereq' || edge.kind === 'next')
           : edge.kind === 'next'
@@ -712,22 +761,18 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
       }
       ctx.setLineDash([])
 
-      // Draw nodes + minimal labels (always keep every node readable even when one is selected).
       const baseFontSize = fontSizeRef.current
       ctx.font = `500 ${Math.max(8, baseFontSize / Math.sqrt(scale))}px ${FONT}`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'top'
       for (const n of nodes) {
         const isHovered = hovered?.id === n.id
-        const isNeighbor = hovered !== null && neighborIds.has(n.id)
-        const inChallenge = !hasChallenge || challengeSet.has(n.id)
-        const isDim = (hovered !== null && !isNeighbor) || !inChallenge
+        const isPinned = pinnedRef.current.has(n.id)
         const radius = isHovered ? n.r * 1.28 : n.r
         const fillColor = isHovered ? (isSys ? COLORS.focusRingSys : COLORS.highlightNode) : n.color
 
-        ctx.globalAlpha = isDim ? (hasChallenge && !inChallenge ? 0.35 : 0.4) : 1
+        ctx.globalAlpha = n.dimAlpha
 
-        // Expanding pulse halo whenever a node changes mastery color.
         const pulse = pulseRef.current.get(n.id)
         if (pulse !== undefined) {
           const elapsed = performance.now() - pulse.startMs
@@ -754,6 +799,12 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
           ctx.strokeStyle = isSys ? 'rgba(96,165,250,0.45)' : 'rgba(168,85,247,0.45)'
           ctx.lineWidth = 1.5 / scale
           ctx.stroke()
+        } else if (isPinned) {
+          ctx.beginPath()
+          ctx.arc(n.x, n.y, radius + 2.5 / scale, 0, Math.PI * 2)
+          ctx.strokeStyle = 'rgba(226,232,240,0.42)'
+          ctx.lineWidth = 1 / scale
+          ctx.stroke()
         }
 
         ctx.beginPath()
@@ -761,14 +812,14 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
         ctx.fillStyle = fillColor
         ctx.fill()
 
-        // Native Obsidian zoom text-fade: smoothly hide non-hovered/non-focus labels when zoomed far out.
-        const labelAlpha = (isHovered || n.isFocus)
+        // Smooth Obsidian zoom text-fade.
+        const labelZoomAlpha = (isHovered || n.isFocus)
           ? 1
           : (scale < 0.52 ? Math.max(0, (scale - 0.34) / 0.18) : 1)
-        if (labelAlpha > 0.02) {
+        if (labelZoomAlpha > 0.02) {
           ctx.save()
-          ctx.globalAlpha *= labelAlpha
-          ctx.fillStyle = isHovered ? COLORS.labelBright : (isDim ? COLORS.labelDim : COLORS.label)
+          ctx.globalAlpha = n.dimAlpha * labelZoomAlpha
+          ctx.fillStyle = isHovered ? COLORS.labelBright : (n.dimAlpha < 0.5 ? COLORS.labelDim : COLORS.label)
           ctx.fillText(n.label, n.x, n.y + radius + 5 / scale)
           ctx.restore()
         }
@@ -806,6 +857,145 @@ export function LearnGraph(props: LearnGraphProps): ReactNode {
       }}
     >
       <canvas ref={canvasRef} style={{ display: 'block', width: '100%', height: '100%' }} />
+
+      <button
+        type="button"
+        onClick={() => { setShowForces(v => !v) }}
+        title="力场参数设置（向心力 / 排斥力 / 链接力 / 链接距离）"
+        style={{
+          position: 'absolute',
+          top: '8px',
+          right: '8px',
+          padding: '3px 8px',
+          borderRadius: '6px',
+          border: '1px solid rgba(255,255,255,0.12)',
+          background: showForces ? 'rgba(96,165,250,0.22)' : 'rgba(20,22,28,0.72)',
+          color: showForces ? '#e2e8f0' : '#94a3b8',
+          fontSize: '11px',
+          lineHeight: '15px',
+          cursor: 'pointer',
+          backdropFilter: 'blur(6px)',
+          zIndex: 3,
+        }}
+      >
+        力场
+      </button>
+
+      {showForces && (
+        <div
+          style={{
+            position: 'absolute',
+            top: '34px',
+            right: '8px',
+            width: '188px',
+            padding: '10px',
+            borderRadius: '8px',
+            border: '1px solid rgba(255,255,255,0.12)',
+            background: 'rgba(18,20,26,0.92)',
+            backdropFilter: 'blur(8px)',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+            zIndex: 3,
+          }}
+        >
+          <label style={SLIDER_ROW_STYLE}>
+            <span style={SLIDER_LABEL_STYLE}>
+              <span>向心力</span>
+              <span>{forces.centerForce.toFixed(3)}</span>
+            </span>
+            <input
+              type="range"
+              min={0.01}
+              max={0.2}
+              step={0.005}
+              value={forces.centerForce}
+              onChange={(e) => { updateForce('centerForce', Number(e.target.value)) }}
+              style={{ width: '100%', accentColor: '#60a5fa' }}
+            />
+          </label>
+          <label style={SLIDER_ROW_STYLE}>
+            <span style={SLIDER_LABEL_STYLE}>
+              <span>排斥力</span>
+              <span>{Math.round(forces.repelForce)}</span>
+            </span>
+            <input
+              type="range"
+              min={60}
+              max={520}
+              step={10}
+              value={forces.repelForce}
+              onChange={(e) => { updateForce('repelForce', Number(e.target.value)) }}
+              style={{ width: '100%', accentColor: '#60a5fa' }}
+            />
+          </label>
+          <label style={SLIDER_ROW_STYLE}>
+            <span style={SLIDER_LABEL_STYLE}>
+              <span>链接力</span>
+              <span>{forces.linkForce.toFixed(2)}</span>
+            </span>
+            <input
+              type="range"
+              min={0.1}
+              max={1.2}
+              step={0.02}
+              value={forces.linkForce}
+              onChange={(e) => { updateForce('linkForce', Number(e.target.value)) }}
+              style={{ width: '100%', accentColor: '#60a5fa' }}
+            />
+          </label>
+          <label style={SLIDER_ROW_STYLE}>
+            <span style={SLIDER_LABEL_STYLE}>
+              <span>链接距离</span>
+              <span>{Math.round(forces.linkDistance)}</span>
+            </span>
+            <input
+              type="range"
+              min={45}
+              max={180}
+              step={5}
+              value={forces.linkDistance}
+              onChange={(e) => { updateForce('linkDistance', Number(e.target.value)) }}
+              style={{ width: '100%', accentColor: '#60a5fa' }}
+            />
+          </label>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '6px',
+              fontSize: '11px',
+              color: '#cbd5e1',
+              cursor: 'pointer',
+            }}
+          >
+            <span>拖动后固定节点</span>
+            <input
+              type="checkbox"
+              checked={forces.pinOnDrag}
+              onChange={(e) => { updateForce('pinOnDrag', e.target.checked) }}
+              style={{ accentColor: '#60a5fa' }}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={resetForces}
+            style={{
+              padding: '4px 8px',
+              borderRadius: '6px',
+              border: '1px solid rgba(255,255,255,0.12)',
+              background: 'rgba(255,255,255,0.06)',
+              color: '#e2e8f0',
+              fontSize: '11px',
+              cursor: 'pointer',
+            }}
+          >
+            重置力场与位置
+          </button>
+        </div>
+      )}
     </div>
   )
 }

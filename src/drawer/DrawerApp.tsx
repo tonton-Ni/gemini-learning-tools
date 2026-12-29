@@ -20,9 +20,17 @@ interface ChallengeState {
   readonly failed_premises: readonly string[]
   readonly return_stack: readonly string[]
 }
+interface GraphSummary {
+  readonly id: string
+  readonly name: string
+  readonly nodeCount: number
+}
 interface LearnSnapshot {
   readonly cwd: string | null
   readonly hasData: boolean
+  readonly activeGraphId?: string
+  readonly activeGraphName?: string
+  readonly graphs?: readonly GraphSummary[]
   readonly focusNodeId: string | null
   readonly challenge: ChallengeState | null
   readonly nodes: readonly LearnNode[]
@@ -82,6 +90,8 @@ export function DrawerApp({
   const [settings, setSettings] = useState<BridgeSettings>(DEFAULT_SETTINGS)
   const [showConfig, setShowConfig] = useState(false)
   const [snap, setSnap] = useState<LearnSnapshot | null>(null)
+  const [selectedGraphId, setSelectedGraphId] = useState<string | null>(null)
+  const [graphEditor, setGraphEditor] = useState<{ mode: 'create' | 'rename'; value: string } | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [evidences, setEvidences] = useState<readonly EvidenceItem[]>([])
   const [expandedTurn, setExpandedTurn] = useState<string | null>(null)
@@ -154,7 +164,7 @@ export function DrawerApp({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const refresh = useCallback(async (cwdOverride?: string) => {
+  const refresh = useCallback(async (cwdOverride?: string, graphOverride?: string | null) => {
     if (!checkHasChatContext(location.pathname) && !cwdOverride) {
       setSnap(null)
       setSelectedId(null)
@@ -163,15 +173,20 @@ export function DrawerApp({
       return
     }
     const cwd = (cwdOverride ?? settings.cwd).trim()
-    const path = cwd ? `/api/learn-memory/state?cwd=${encodeURIComponent(cwd)}` : '/api/learn-memory/state'
+    const gRef = graphOverride === undefined ? selectedGraphId : graphOverride
+    const qs: string[] = []
+    if (cwd) qs.push(`cwd=${encodeURIComponent(cwd)}`)
+    if (gRef) qs.push(`graph=${encodeURIComponent(gRef)}`)
+    const path = qs.length > 0 ? `/api/learn-memory/state?${qs.join('&')}` : '/api/learn-memory/state'
     const next = await callApi(path)
     if (next) {
       setSnap(next)
+      if (next.activeGraphId) setSelectedGraphId(next.activeGraphId)
       setOffline(false)
     } else {
       setOffline(true)
     }
-  }, [settings.cwd, checkHasChatContext])
+  }, [settings.cwd, selectedGraphId, checkHasChatContext])
 
   useEffect(() => {
     void loadSettings()
@@ -189,9 +204,11 @@ export function DrawerApp({
       if (!msg) return
       if (msg.type === 'ACTIVE_CWD_CHANGED' && msg.cwd) {
         setSettings(prev => ({ ...prev, cwd: msg.cwd }))
+        setSelectedGraphId(null)
         setSelectedId(null)
         setExpandedTurn(null)
-        void refresh(msg.cwd)
+        setGraphEditor(null)
+        void refresh(msg.cwd, null)
       } else if (msg.type === 'LEARN_STATE_CHANGED') {
         setSettings(prev => ({
           ...prev,
@@ -270,6 +287,53 @@ export function DrawerApp({
   const focusId = rawFocusId && rawFocusId.startsWith('thread:') ? rawFocusId.slice(7) : rawFocusId
   const challenge = snap?.challenge ?? null
   const activeCwd = settings.cwd.trim() || snap?.cwd || ''
+  const activeGraphId = selectedGraphId ?? snap?.activeGraphId ?? 'default'
+  const graphsList: readonly GraphSummary[] = snap?.graphs && snap.graphs.length > 0
+    ? snap.graphs
+    : [{ id: activeGraphId, name: snap?.activeGraphName ?? '总星图', nodeCount: modeNodes.length }]
+  const activeGraphName = graphsList.find(g => g.id === activeGraphId)?.name ?? snap?.activeGraphName ?? '总星图'
+
+  const manageGraph = async (action: 'create' | 'rename' | 'select', params: { graphName?: string; newName?: string }) => {
+    if (!activeCwd) { showToast('请先设置学习项目路径 cwd'); return }
+    const res = await safeSendMessage<{
+      ok?: boolean
+      data?: { ok?: boolean; error?: string; state?: LearnSnapshot; graph?: { id: string; name: string } }
+    }>({
+      type: 'API_REQUEST',
+      path: '/api/learn-memory/graphs',
+      method: 'POST',
+      body: {
+        cwd: activeCwd,
+        action,
+        ...(params.graphName ? { graphName: params.graphName, name: params.graphName } : {}),
+        ...(params.newName ? { newName: params.newName } : {}),
+      },
+    })
+    const nextState = res?.data?.state
+    if (!res?.ok || !res.data?.ok || !nextState) {
+      const err = res?.data?.error
+      showToast(err === 'duplicate_name' ? '已存在同名星图' : (err === 'not_found' ? '未找到该星图' : '星图操作失败，请确认本地服务已重启'))
+      return
+    }
+    setSnap(nextState)
+    if (nextState.activeGraphId) setSelectedGraphId(nextState.activeGraphId)
+    setSelectedId(null)
+    setExpandedTurn(null)
+    setGraphEditor(null)
+    if (action === 'create') showToast(`已新建星图：${params.graphName ?? ''}`)
+    else if (action === 'rename') showToast(`已改名为：${params.newName ?? ''}`)
+  }
+
+  const submitGraphEditor = () => {
+    if (!graphEditor) return
+    const trimmed = graphEditor.value.trim()
+    if (!trimmed) { showToast('请输入星图名称'); return }
+    if (graphEditor.mode === 'create') {
+      void manageGraph('create', { graphName: trimmed })
+    } else {
+      void manageGraph('rename', { graphName: activeGraphId, newName: trimmed })
+    }
+  }
 
   // Fetch provenance snippets whenever the focused node changes.
   useEffect(() => {
@@ -321,12 +385,12 @@ export function DrawerApp({
   }
 
   const mutateChallenge = async (body: Record<string, unknown>) => {
-    const next = await callApi('/api/learn-memory/challenge', 'POST', { cwd: activeCwd, ...body })
+    const next = await callApi('/api/learn-memory/challenge', 'POST', { cwd: activeCwd, graph: activeGraphId, ...body })
     if (next) setSnap(next)
   }
 
   const setNodeStatus = async (nodeId: string, nextStatus: NodeStatus) => {
-    const next = await callApi('/api/learn-memory/status', 'POST', { cwd: activeCwd, nodeId, nextStatus })
+    const next = await callApi('/api/learn-memory/status', 'POST', { cwd: activeCwd, graph: activeGraphId, nodeId, nextStatus })
     if (next) {
       setSnap(next)
       return
@@ -462,6 +526,53 @@ export function DrawerApp({
         </div>
       ) : (
         <>
+          <div className="lh-graph-bar">
+            <select
+              className="lh-graph-select"
+              value={activeGraphId}
+              title="切换当前项目的知识星图"
+              onChange={(e) => { void manageGraph('select', { graphName: e.target.value }) }}
+            >
+              {graphsList.map(g => (
+                <option key={g.id} value={g.id}>{g.name} ({g.nodeCount})</option>
+              ))}
+            </select>
+            <span className="lh-action-btns">
+              <button
+                type="button"
+                className="lh-ghost"
+                onClick={() => { setGraphEditor({ mode: 'create', value: '' }) }}
+              >
+                + 新建
+              </button>
+              <button
+                type="button"
+                className="lh-ghost"
+                onClick={() => { setGraphEditor({ mode: 'rename', value: activeGraphName }) }}
+              >
+                改名
+              </button>
+            </span>
+          </div>
+
+          {graphEditor !== null && (
+            <div className="lh-graph-editor">
+              <input
+                className="lh-input"
+                autoFocus
+                placeholder={graphEditor.mode === 'create' ? '输入新星图名称（如：语法星图）' : '输入新名称'}
+                value={graphEditor.value}
+                onChange={(e) => { setGraphEditor(prev => prev ? { ...prev, value: e.target.value } : null) }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') submitGraphEditor()
+                  else if (e.key === 'Escape') setGraphEditor(null)
+                }}
+              />
+              <button type="button" className="lh-ghost" style={{ color: '#93c5fd' }} onClick={submitGraphEditor}>确定</button>
+              <button type="button" className="lh-ghost" onClick={() => { setGraphEditor(null) }}>取消</button>
+            </div>
+          )}
+
           {modeNodes.length > 0 && focusId !== null && (
             <div className="lh-action-bar">
               {effectiveMode === 'sys' && challenge !== null ? (() => {
@@ -527,6 +638,7 @@ export function DrawerApp({
               <div className="lh-empty">{offline ? '点击上方「重试」或先启动本地桥接服务' : (activeCwd ? '开始第一轮学习后自动记录进度' : '点击右上角「设置」填写学习项目路径 cwd')}</div>
             ) : (
               <LearnGraph
+                key={activeGraphId}
                 mode={effectiveMode}
                 nodes={modeNodes}
                 focusNodeId={focusId}

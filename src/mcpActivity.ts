@@ -21,8 +21,9 @@ const CARD_ID = 'lh-mcp-timeline'
 
 const TIMELINE_CSS = `
 #${CARD_ID} {
-  display: block; flex: 0 0 auto; width: 100%; max-width: 100%;
-  margin-top: 0 !important; margin-bottom: 10px !important; margin-right: 0 !important;
+  display: block; flex: 0 0 auto; align-self: stretch; justify-self: stretch;
+  width: auto; max-width: 100%;
+  margin-top: 0 !important; margin-bottom: 10px !important;
   padding: 0 !important; border-radius: 10px; clear: both;
   color: #cbd5e1;
   font: 12.5px/1.45 "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
@@ -87,7 +88,53 @@ const MARKDOWN_COL_SELECTORS = [
   'message-content .markdown',
   '.markdown',
 ] as const
-const THOUGHT_EXCLUDE_SELECTOR = 'model-thoughts, .thoughts-container, .thought-panel, [class*="thought"]'
+const FALLBACK_CONTAINERS = [
+  '.response-content',
+  'message-content',
+  '.response-container-content',
+  '.presented-response-container',
+  '.response-container',
+] as const
+const PRIMARY_TEXT_BLOCK_SELECTOR = 'p, h1, h2, h3, h4'
+const FALLBACK_TEXT_BLOCK_SELECTOR = 'ul, ol, pre, blockquote'
+const THOUGHT_CLASS_RE = /\b(thoughts?-container|thoughts?-content|thoughts?-panel|thoughts?-wrapper|thoughts?-body|thought-block|model-thoughts)\b/i
+
+interface ContentBox {
+  left: number
+  right: number
+  width: number
+}
+
+interface MountTarget {
+  parent: HTMLElement
+  before: Node | null
+  isTextColumn: boolean
+  textCol: HTMLElement | null
+}
+
+function isInsideThoughts(el: HTMLElement, resp: HTMLElement): boolean {
+  let cur: HTMLElement | null = el
+  while (cur && cur !== resp) {
+    if (cur.tagName.toLowerCase() === 'model-thoughts') return true
+    if (typeof cur.className === 'string' && THOUGHT_CLASS_RE.test(cur.className)) return true
+    const testId = cur.getAttribute('data-test-id') ?? ''
+    if (/thought/i.test(testId) && !/response/i.test(testId)) return true
+    cur = cur.parentElement
+  }
+  return false
+}
+
+function getContentBox(el: HTMLElement): ContentBox {
+  const r = el.getBoundingClientRect()
+  const cs = getComputedStyle(el)
+  const bl = parseFloat(cs.borderLeftWidth) || 0
+  const br = parseFloat(cs.borderRightWidth) || 0
+  const pl = parseFloat(cs.paddingLeft) || 0
+  const pr = parseFloat(cs.paddingRight) || 0
+  const left = r.left + bl + pl
+  const right = r.right - br - pr
+  return { left, right, width: Math.max(0, right - left) }
+}
 
 function isVerticalBlock(el: HTMLElement): boolean {
   const cs = getComputedStyle(el)
@@ -96,42 +143,163 @@ function isVerticalBlock(el: HTMLElement): boolean {
   return !isRowFlex && !isInline
 }
 
-function findResponseMarkdownCol(resp: HTMLElement): HTMLElement | null {
-  for (const sel of MARKDOWN_COL_SELECTORS) {
-    const matches = resp.querySelectorAll<HTMLElement>(sel)
-    for (const el of matches) {
-      if (el.closest(THOUGHT_EXCLUDE_SELECTOR)) continue
-      if (el.closest(`#${CARD_ID}`)) continue
-      if (!isVerticalBlock(el)) continue
-      if (el.getBoundingClientRect().width <= 40) continue
-      return el
+function findDirectTextBlock(col: HTMLElement, resp: HTMLElement | null): HTMLElement | null {
+  for (const sel of [PRIMARY_TEXT_BLOCK_SELECTOR, FALLBACK_TEXT_BLOCK_SELECTOR] as const) {
+    const blocks = col.querySelectorAll<HTMLElement>(sel)
+    for (const blk of blocks) {
+      if (blk.closest(`#${CARD_ID}`)) continue
+      if (resp && isInsideThoughts(blk, resp)) continue
+      const r = blk.getBoundingClientRect()
+      if (r.width > 40 && r.height > 0) return blk
     }
   }
   return null
 }
 
-function findMountTarget(): { parent: HTMLElement; before: Node | null; isTextColumn: boolean } | null {
+function measureColumnInsets(
+  col: HTMLElement | null,
+  parentBox: ContentBox,
+  allResps: HTMLElement[],
+): { insetL: number; insetR: number; fromLiveBlock: boolean } {
+  const maxInset = Math.max(0, Math.round(parentBox.width * 0.35))
+  const clamp = (val: number): number => (val > 1 ? Math.min(val, maxInset) : 0)
+
+  if (col) {
+    const resp = col.closest<HTMLElement>('model-response, [data-message-author-role="model"]')
+    const blk = findDirectTextBlock(col, resp)
+    if (blk) {
+      const blkBox = getContentBox(blk)
+      if (blkBox.width > 40) {
+        const rawL = Math.round(blkBox.left - parentBox.left)
+        const rawR = Math.round(parentBox.right - blkBox.right)
+        return { insetL: clamp(rawL), insetR: clamp(rawR), fromLiveBlock: true }
+      }
+    }
+  }
+
+  for (let i = allResps.length - 2; i >= 0; i -= 1) {
+    const prevResp = allResps[i]
+    if (!prevResp) continue
+    const prevCol = findResponseMarkdownCol(prevResp)
+    if (!prevCol) continue
+    const prevBlk = findDirectTextBlock(prevCol, prevResp)
+    if (!prevBlk) continue
+    const prevColBox = getContentBox(prevCol)
+    const prevBlkBox = getContentBox(prevBlk)
+    if (prevBlkBox.width > 40) {
+      const rawL = Math.round(prevBlkBox.left - prevColBox.left)
+      const rawR = Math.round(prevColBox.right - prevBlkBox.right)
+      return { insetL: clamp(rawL), insetR: clamp(rawR), fromLiveBlock: false }
+    }
+  }
+
+  return { insetL: 0, insetR: 0, fromLiveBlock: false }
+}
+
+function findResponseMarkdownCol(resp: HTMLElement): HTMLElement | null {
+  for (const sel of MARKDOWN_COL_SELECTORS) {
+    const matches = resp.querySelectorAll<HTMLElement>(sel)
+    for (const el of matches) {
+      if (isInsideThoughts(el, resp)) continue
+      if (el.closest(`#${CARD_ID}`)) continue
+      if (!isVerticalBlock(el)) continue
+      if (getContentBox(el).width <= 40) continue
+      return el
+    }
+  }
+  // Tier 2: class-agnostic structural fallback via the first visible text block.
+  const firstBlk = findDirectTextBlock(resp, resp)
+  if (!firstBlk) return null
+  const respWidth = resp.getBoundingClientRect().width
+  let fallbackAncestor: HTMLElement | null = null
+  let cur = firstBlk.parentElement
+  while (cur && cur !== resp) {
+    if (!isInsideThoughts(cur, resp) && !cur.closest(`#${CARD_ID}`) && isVerticalBlock(cur)) {
+      const box = getContentBox(cur)
+      if (box.width > 40) {
+        if (box.width < respWidth - 4) return cur
+        if (!fallbackAncestor) fallbackAncestor = cur
+      }
+    }
+    cur = cur.parentElement
+  }
+  return fallbackAncestor
+}
+
+function findMountTarget(): MountTarget | null {
   const responses = document.querySelectorAll<HTMLElement>('model-response, [data-message-author-role="model"]')
   const lastResp = responses[responses.length - 1]
   if (!lastResp) return null
 
-  // Strict priority search ensures we mount directly inside `.markdown-main-panel`
-  // instead of an outer inline `<message-content>` or `<model-thoughts>` box.
   const col = findResponseMarkdownCol(lastResp)
   if (col) {
-    return { parent: col, before: col.firstChild, isTextColumn: true }
+    const p = col.parentElement
+    if (p && p !== lastResp && isVerticalBlock(p)) {
+      const parentBox = getContentBox(p)
+      const colBox = getContentBox(col)
+      if (Math.abs(parentBox.left - colBox.left) <= 2 && Math.abs(parentBox.width - colBox.width) <= 2) {
+        return { parent: p, before: col, isTextColumn: true, textCol: col }
+      }
+    }
+    return { parent: col, before: col.firstChild, isTextColumn: true, textCol: col }
   }
 
-  // Fallback before markdown mounts: pick a vertical block container so we never
-  // push Gemini's `❄️ 正在连接 Gemini Local Mcp` row sideways inside a horizontal flex row.
-  let inner = lastResp.querySelector<HTMLElement>('.response-content, .response-container-content')
-  while (inner && inner !== lastResp) {
-    if (isVerticalBlock(inner)) {
-      return { parent: inner, before: inner.firstChild, isTextColumn: false }
+  // Pre-text fallback: search candidate containers sequentially (never comma-joined querySelector).
+  for (const sel of FALLBACK_CONTAINERS) {
+    const matches = lastResp.querySelectorAll<HTMLElement>(sel)
+    for (const el of matches) {
+      if (isInsideThoughts(el, lastResp)) continue
+      if (el.closest(`#${CARD_ID}`)) continue
+      if (!isVerticalBlock(el)) continue
+      if (getContentBox(el).width <= 40) continue
+      return { parent: el, before: el.firstChild, isTextColumn: false, textCol: null }
     }
-    inner = inner.parentElement
   }
-  return { parent: lastResp, before: lastResp.firstChild, isTextColumn: false }
+  return { parent: lastResp, before: lastResp.firstChild, isTextColumn: false, textCol: null }
+}
+
+function findReferenceTextBox(allResps: HTMLElement[], targetParent: HTMLElement): ContentBox | null {
+  const parentBox = getContentBox(targetParent)
+  for (let i = allResps.length - 2; i >= 0; i -= 1) {
+    const prevResp = allResps[i]
+    if (!prevResp) continue
+    const prevCol = findResponseMarkdownCol(prevResp)
+    if (!prevCol) continue
+    const colBox = getContentBox(prevCol)
+    const blk = findDirectTextBlock(prevCol, prevResp)
+    if (blk) {
+      const blkBox = getContentBox(blk)
+      if (blkBox.width > 40 && (blkBox.left - colBox.left > 1 || colBox.right - blkBox.right > 1)) {
+        return blkBox
+      }
+    }
+    return colBox
+  }
+  const lastResp = allResps[allResps.length - 1]
+  if (lastResp) {
+    for (const sel of ['model-thoughts', '.response-content', 'message-content'] as const) {
+      const el = lastResp.querySelector<HTMLElement>(sel)
+      if (!el || el.closest(`#${CARD_ID}`)) continue
+      const box = getContentBox(el)
+      if (box.width > 120 && box.width < parentBox.width - 4) return box
+    }
+  }
+  // Turn-1 fallback when targetParent spans the full viewport.
+  const queries = document.querySelectorAll<HTMLElement>('user-query')
+  const lastQuery = queries[queries.length - 1]
+  if (lastQuery) {
+    const box = getContentBox(lastQuery)
+    if (box.width > 280 && box.width < parentBox.width - 20) return box
+  }
+  for (const sel of ['input-area-v2', '.input-area-container', '.input-area'] as const) {
+    const el = document.querySelector<HTMLElement>(sel)
+    if (!el) continue
+    const r = el.getBoundingClientRect()
+    if (r.width > 280 && r.width < parentBox.width - 20) {
+      return { left: r.left, right: r.right, width: r.width }
+    }
+  }
+  return null
 }
 
 let initialized = false
@@ -149,49 +317,64 @@ export function initMcpActivityTimeline(): void {
   let lastRenderSig = ''
   let pollTimer: number | undefined
   let alignRaf = 0
+  let renderRaf = 0
+  let lockedOnLiveTextBlock = false
+  let observedParent: HTMLElement | null = null
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { scheduleAlignSync() }) : null
 
-  const applyAlignment = (card: HTMLElement, target: { parent: HTMLElement; before: Node | null; isTextColumn: boolean }): void => {
-    if (card.parentElement !== target.parent) {
-      target.parent.insertBefore(card, target.before)
+  const ensureObservedParent = (parent: HTMLElement): void => {
+    if (!ro || parent === observedParent) return
+    if (observedParent) ro.unobserve(observedParent)
+    observedParent = parent
+    ro.observe(parent)
+  }
+
+  const hasVisibleItems = (): boolean =>
+    lastItems.some(it => it.startedAt >= sessionStartMs - 100 || it.status === 'running')
+
+  const applyAlignment = (card: HTMLElement, target: MountTarget): void => {
+    ensureObservedParent(target.parent)
+    const desiredBefore = target.before && target.before.parentNode === target.parent
+      ? target.before
+      : target.parent.firstChild
+    if (desiredBefore !== card && (card.parentElement !== target.parent || card.nextSibling !== desiredBefore)) {
+      target.parent.insertBefore(card, desiredBefore)
     }
+
+    const allResps = Array.from(document.querySelectorAll<HTMLElement>('model-response, [data-message-author-role="model"]'))
+    const parentBox = getContentBox(target.parent)
+
     if (target.isTextColumn) {
-      // Pure CSS block alignment inside the exact text column: zero JS lag & zero oscillation.
-      card.style.marginLeft = '0px'
-      card.style.width = '100%'
+      const insets = measureColumnInsets(target.textCol, parentBox, allResps)
+      lockedOnLiveTextBlock = insets.fromLiveBlock
+      card.style.alignSelf = 'stretch'
+      card.style.justifySelf = 'stretch'
+      card.style.width = 'auto'
       card.style.maxWidth = '100%'
+      card.style.marginLeft = `${insets.insetL}px`
+      card.style.marginRight = `${insets.insetR}px`
       return
     }
-    // Outer fallback: align strictly to the stable response markdown column container
-    // (excluding `model-thoughts` and never scanning individual `<p>/<ul>/<h1-4>` children).
-    let refCol: HTMLElement | null = null
-    const allResps = Array.from(document.querySelectorAll<HTMLElement>('model-response, [data-message-author-role="model"]'))
-    for (let i = allResps.length - 2; i >= 0; i -= 1) {
-      const prevResp = allResps[i]
-      if (!prevResp) continue
-      refCol = findResponseMarkdownCol(prevResp)
-      if (refCol) break
-    }
-    if (!refCol) {
-      const lastResp = allResps[allResps.length - 1]
-      if (lastResp) {
-        const cand = lastResp.querySelector<HTMLElement>('.response-content, message-content')
-        if (cand && isVerticalBlock(cand) && cand.getBoundingClientRect().width > 40) {
-          refCol = cand
-        }
-      }
-    }
-    const parentRect = target.parent.getBoundingClientRect()
-    const colRect = refCol?.getBoundingClientRect() ?? null
-    if (colRect && colRect.width > 40 && parentRect.width > 40) {
-      const leftOffset = Math.max(0, Math.round(colRect.left - parentRect.left))
-      const maxAvail = Math.max(40, Math.round(parentRect.width - leftOffset + 2))
-      const colWidth = Math.min(Math.round(colRect.width), maxAvail)
+
+    lockedOnLiveTextBlock = false
+    // Outer fallback: align strictly against content-box coordinates of the reference text column.
+    const refBox = findReferenceTextBox(allResps, target.parent)
+    if (refBox && refBox.width > 40 && parentBox.width > 40) {
+      const leftOffset = Math.max(0, Math.round(refBox.left - parentBox.left))
+      const maxAvail = Math.max(40, Math.round(parentBox.width - leftOffset))
+      const colWidth = Math.min(Math.round(refBox.width), maxAvail)
+      card.style.alignSelf = 'flex-start'
+      card.style.justifySelf = 'start'
       card.style.marginLeft = `${leftOffset}px`
+      card.style.marginRight = '0px'
       card.style.width = `${colWidth}px`
       card.style.maxWidth = '100%'
     } else {
+      card.style.alignSelf = 'stretch'
+      card.style.justifySelf = 'stretch'
       card.style.marginLeft = '0px'
-      card.style.width = '100%'
+      card.style.marginRight = '0px'
+      card.style.width = 'auto'
       card.style.maxWidth = '100%'
     }
   }
@@ -209,6 +392,14 @@ export function initMcpActivityTimeline(): void {
     alignRaf = requestAnimationFrame(() => {
       alignRaf = 0
       syncAlignmentOnly()
+    })
+  }
+
+  const scheduleRenderSync = (): void => {
+    if (renderRaf) return
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0
+      render()
     })
   }
 
@@ -325,6 +516,7 @@ export function initMcpActivityTimeline(): void {
   const resetTurn = (): void => {
     sessionStartMs = Date.now() - 100
     expandedItemId = null
+    lockedOnLiveTextBlock = false
     lastRenderSig = ''
   }
 
@@ -335,7 +527,7 @@ export function initMcpActivityTimeline(): void {
     const start = performance.now()
     const step = (): void => {
       syncAlignmentOnly()
-      if (performance.now() - start < 220) {
+      if (performance.now() - start < 260) {
         transitionRaf = requestAnimationFrame(step)
       } else {
         transitionRaf = 0
@@ -344,8 +536,7 @@ export function initMcpActivityTimeline(): void {
     transitionRaf = requestAnimationFrame(step)
   }
 
-  if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(scheduleAlignSync)
+  if (ro) {
     if (document.body) ro.observe(document.body)
     else ro.observe(document.documentElement)
   }
@@ -353,9 +544,15 @@ export function initMcpActivityTimeline(): void {
   window.addEventListener('lh-drawer-layout', trackTransitionAlignment)
   const domMo = new MutationObserver(() => {
     const card = document.getElementById(CARD_ID)
-    if (!card) return
+    if (!card) {
+      if (hasVisibleItems()) scheduleRenderSync()
+      return
+    }
     const target = findMountTarget()
-    if (target && (card.parentElement !== target.parent || (target.isTextColumn && card.style.marginLeft !== '0px'))) {
+    if (!target) return
+    const wrongParent = card.parentElement !== target.parent
+    const wrongOrder = target.before !== null && target.before !== card && target.before.parentNode === target.parent && card.nextSibling !== target.before
+    if (wrongParent || wrongOrder || !target.isTextColumn || !lockedOnLiveTextBlock) {
       scheduleAlignSync()
     }
   })

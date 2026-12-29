@@ -1,33 +1,27 @@
-# Gemini Learn Bridge (`gemini-learning-tools` v3.1.0)
+# Gemini Learn Bridge (`gemini-learning-tools` v3.2.0)
 
-> A **zero-injection** Chrome Manifest V3 extension + three minimal MCP tools that turn `gemini.google.com` into a local-first learning workspace using your existing Gemini web quota.
+> A **zero-injection** Chrome Manifest V3 extension + four minimal MCP tools that turn `gemini.google.com` into a local-first learning workspace using your existing Gemini web quota.
 >
-> 一个**零提示词注入**的 Chrome MV3 扩展 + 3 个极简 MCP 工具，直接复用你已有的 **Gemini 网页端额度**，把网页聊天变成带知识星图、学习画像与实时工具过程的本地学习工作台。
+> 一个**零提示词注入**的 Chrome MV3 扩展 + 4 个极简 MCP 工具，直接复用你已有的 **Gemini 网页端额度**，把网页聊天变成带多知识星图、学习画像与实时工具过程的本地学习工作台。
 
 - **GitHub**: https://github.com/tonton-Ni/gemini-learning-tools
 - **License**: [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
 
 ---
 
-## ✨ What's New in v3.1.0 / v3.1.0 更新亮点
+## ✨ What's New in v3.2.0 / v3.2.0 更新亮点
 
 See [CHANGELOG.md](CHANGELOG.md) for the full changelog.
 完整更新日志见 [CHANGELOG.md](CHANGELOG.md)。
 
-- **Obsidian-native graph physics** (`src/drawer/LearnGraph.tsx`) — adds `alpha` cooling, balanced cohesion, drag-to-pin (right-click to unpin), degree-scaled node radii, hairline edges, and zoom label fade.
-  **原生 Obsidian 风格星图物理**（`src/drawer/LearnGraph.tsx`）——加入 `alpha` 降温、均衡凝聚力场、拖放固定（右键解除）、按度数分级半径、细连线与远景标签淡出。
-- **Zero-lag MCP timeline alignment** (`src/mcpActivity.ts`, `src/drawer/mount.tsx`) — mounts strictly inside `.markdown-main-panel` (excluding `model-thoughts`), observes `document.body`, and syncs frame-by-frame during `Alt` push transitions.
-  **MCP 时间线零延迟对齐**（`src/mcpActivity.ts`、`src/drawer/mount.tsx`）——严格挂载到 `.markdown-main-panel` 正文列（排除 `model-thoughts`），监听 `document.body` 并在按 `Alt` 推开抽屉时逐帧同步。
-- **Precise turn jump overhaul** (`src/jumpToEvidence.ts`) — combines normalized substring and bigram matching across user/model turns, SPA settle guard, lazy history auto-scroll, and anti-snapback scroll lock.
-  **「跳转原对话」精准定位重做**（`src/jumpToEvidence.ts`）——采用规范化子串与 bigram 双级匹配（覆盖提问/回答配对轮次），带跨会话稳定等待、自动拉取上翻历史与防回弹锁定。
-- **Cleaner drawer & unified subject graph** (`src/drawer/DrawerApp.tsx`, `src/drawer/drawer.css`) — removes the backend memory log footer, fixes `来源片段` height at `168px` (scrollable), and shares one total subject graph across `Deep / Sys`.
-  **更清爽的抽屉与统一学科图谱**（`src/drawer/DrawerApp.tsx`、`src/drawer/drawer.css`）——移除底部后台记忆日志，固定「来源片段」高度为 `168px`，`Deep / Sys` 共享同一学科总图谱。
-- **Distraction-free block formula copy** (`src/mathCopy.ts`) — display equations no longer show `复制公式` or `已复制` pills; click directly to copy LaTeX with a brief green outline flash.
-  **行间公式无按钮直复制**（`src/mathCopy.ts`）——行间公式不再出现「复制公式」或「已复制」胶囊，单击直接复制 LaTeX 并以淡绿描边闪光反馈。
-- **Piggybacked `profileNote` in `learn_update_graph`** (`mcp-tools/learn-mcp-tools.mjs`) — updates `LEARNER_PROFILE.md` alongside graph patches in one tool call.
-  **`learn_update_graph` 顺手更新画像**（`mcp-tools/learn-mcp-tools.mjs`）——支持传入可选 `profileNote`，一次调用同步更新图谱与 `LEARNER_PROFILE.md`。
-- **Stricter `考考我` & plain-folder `+` fixes** (`src/adapter.ts`, `src/content.ts`, `src/sidebarFolders.ts`) — keeps `考考我` strictly to the right of `⋯` and prevents `Sys / Deep` flashes in non-learning folders.
-  **「考考我」定位与普通分类防闪烁**（`src/adapter.ts`、`src/content.ts`、`src/sidebarFolders.ts`）——确保「考考我」紧贴 `⋯` 右侧，并杜绝普通分类点 `+` 时闪现 `Sys / Deep`。
+- **Multi-graph star maps per project** (`mcp-tools/learn-mcp-tools.mjs`, `src/drawer/DrawerApp.tsx`, `src/drawer/drawer.css`) — adds `learn_manage_graph` (`create` / `rename` / `switch`), requires `graphName` on `learn_update_graph`, returns `activeGraph` + `graphs[]` on `learn_get_active`, and adds a drawer switcher bar with inline `+ 新建` / `改名`.
+  **单项目多星图管理**（`mcp-tools/learn-mcp-tools.mjs`、`src/drawer/DrawerApp.tsx`、`src/drawer/drawer.css`）——新增 `learn_manage_graph`（新建/改名/切换），`learn_update_graph` 必填 `graphName`，`learn_get_active` 返回星图列表，并在抽屉顶部提供切换与行内 `+ 新建` / `改名`。
+- **`d3-force` 3.0 physics & Obsidian `力场` popover** (`src/drawer/LearnGraph.tsx`) — rewrites the graph engine with zero-dependency `d3-force` 3.0 math (phyllotaxis seed, `forceManyBody`, degree-biased `forceLink`, `forceCollide`, `forceX/Y`) and adds a collapsed top-right `力场` panel with 4 live sliders, optional drag-to-pin, and reset.
+  **`d3-force` 3.0 物理与 Obsidian「力场」面板**（`src/drawer/LearnGraph.tsx`）——采用零依赖 `d3-force` 3.0 等价算法，右上角新增默认折叠的「力场」面板（向心力/排斥力/链接力/链接距离、拖动固定开关与重置）。
+- **MCP timeline 24px content-box alignment fix** (`src/mcpActivity.ts`) — replaces `[class*="thought"]` with precise `isInsideThoughts()` checks, searches fallback containers sequentially, measures `<p>` content-box insets (honoring Gemini's `24px` side padding), locks on the first live paragraph frame, and observes the mounted parent container.
+  **MCP 时间线 24px 精确对齐修复**（`src/mcpActivity.ts`）——移除会误杀 `has-thoughts` 响应的宽泛选择器，顺序查回退容器，按 `<p>` 内容盒计算左右 `24px` 内边距并在首段挂载同一帧锁定，同时监听父容器应对左侧栏折展。
+- **Zero-pill blue-to-green math copy** (`src/mathCopy.ts`) — removes floating `复制公式` / `已复制 ✓` pills across both block and inline formulas; hover highlights blue and click copies LaTeX while smoothly turning green for `900ms`.
+  **公式复制彻底去弹窗**（`src/mathCopy.ts`）——行间与行内公式均不再弹出「复制公式 / 已复制 ✓」胶囊，悬停蓝框、单击复制 LaTeX 后平滑过渡为淡绿描边 `900ms`。
 
 ---
 
@@ -53,17 +47,18 @@ See [CHANGELOG.md](CHANGELOG.md) for the full changelog.
 ## Architecture / 架构
 
 ```text
-gemini.google.com (Chrome MV3 extension v3.1.0)
+gemini.google.com (Chrome MV3 extension v3.2.0)
   ├── Zero text modification in chat input / bubbles
   ├── Renders ask cards (+ skip), chem SVG, math copy, `考考我`, live MCP timeline
   ├── Writes local pointer: <workspaceRoot>/_learn_harness_active.json
   ├── Writes optional fork fragment: <subproject>/_learn_harness/pending_fork.md
   └── Talks to local HTTP bridge (http://127.0.0.1:17321/api/learn-memory/*)
 
-Your existing MCP server (+ 3 tools from mcp-tools/learn-mcp-tools.mjs)
-  ├── learn_get_active     ── reads active pointer, graph, misconceptions, pending_fork.md, LEARNER_PROFILE.md
+Your existing MCP server (+ 4 tools from mcp-tools/learn-mcp-tools.mjs)
+  ├── learn_get_active     ── reads active pointer, star-map list/nodes, misconceptions, pending_fork.md, LEARNER_PROFILE.md
+  ├── learn_manage_graph   ── creates, renames, or switches named star maps within the active project
   ├── learn_update_profile ── appends/updates shared <subproject>/LEARNER_PROFILE.md
-  └── learn_update_graph   ── posts structured patches to local bridge (zero extra LLM API key)
+  └── learn_update_graph   ── posts structured patches to a named star map via local bridge (zero extra LLM API key)
 ```
 
 ---
@@ -81,7 +76,7 @@ npm run build
 Open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, and select `dist/`.
 打开 `chrome://extensions/`，开启「开发者模式」，点击「加载已解压的扩展程序」并选择生成的 `dist/` 目录。
 
-### 2. Add the 3 MCP tools / 接入 3 个 MCP 工具
+### 2. Add the 4 MCP tools / 接入 4 个 MCP 工具
 
 Copy [mcp-tools/learn-mcp-tools.mjs](mcp-tools/learn-mcp-tools.mjs) into your existing `@modelcontextprotocol/sdk` MCP server (Zod v4 compatible):
 将 [mcp-tools/learn-mcp-tools.mjs](mcp-tools/learn-mcp-tools.mjs) 复制到你现有的 `@modelcontextprotocol/sdk` MCP 服务中（兼容 Zod v4）：
@@ -104,15 +99,15 @@ Keep **Saved Info** short as a router, and split teaching rules into focused sin
 在「已保存信息」中只放简短总路由，把教学规则拆分为 4 个单职责 Skill（`learn-tutor`、`learn-quiz`、`learn-graph`、`gemini-chem`）。
 
 ```text
-我用本地 MCP（learn_get_active / learn_update_graph / learn_update_profile）记录各科进度。讨论学习问题时先读取当前状态与模式（deep 或 sys）；若 active 为 false 按普通闲聊处理。辅导节奏按 learn-tutor，出题按 learn-quiz，图谱与画像按 learn-graph，讲化学结构时用 gemini-chem。
+我用本地 MCP（learn_get_active / learn_manage_graph / learn_update_graph / learn_update_profile）记录各科进度。讨论学习问题时先读取当前状态、模式（deep 或 sys）与已有星图列表；若 active 为 false 按普通闲聊处理。辅导节奏按 learn-tutor，出题按 learn-quiz，图谱与画像按 learn-graph，讲化学结构时用 gemini-chem，需要写内嵌交互 Canvas/SVG/HTML 演示时按 learn-canvas。
 ```
 
 ---
 
 ## Privacy & Scope / 隐私与范围
 
-This repository intentionally contains **only** the Chrome MV3 extension (`src/`, `manifest.json`, `scripts/build.mjs`) and the standalone 3-tool MCP helper (`mcp-tools/learn-mcp-tools.mjs`).
-本仓库仅包含 Chrome MV3 扩展源码与独立的 3 工具 MCP 注册片段。
+This repository intentionally contains **only** the Chrome MV3 extension (`src/`, `manifest.json`, `scripts/build.mjs`) and the standalone 4-tool MCP helper (`mcp-tools/learn-mcp-tools.mjs`).
+本仓库仅包含 Chrome MV3 扩展源码与独立的 4 工具 MCP 注册片段。
 
 No personal data, API keys, credentials, or unrelated MCP tools are included.
 不包含任何个人路径、API Key、凭据或无关 MCP 工具。

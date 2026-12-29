@@ -1,8 +1,9 @@
 /**
  * Standalone registration helper for the Learn Harness MCP tools ONLY:
- *   1. `learn_get_active`     — reads `_learn_harness_active.json`, graph state, `pending_fork.md`, and root `LEARNER_PROFILE.md`
- *   2. `learn_update_profile` — updates `<projectRoot>/<subproject>/LEARNER_PROFILE.md` shared across all chats in the project
- *   3. `learn_update_graph`   — writes concept node/relation/misconception patches via your local bridge server
+ *   1. `learn_get_active`     — reads `_learn_harness_active.json`, star-map list & nodes, `pending_fork.md`, and root `LEARNER_PROFILE.md`
+ *   2. `learn_manage_graph`   — creates, renames, or switches named knowledge star maps within the active project
+ *   3. `learn_update_profile` — updates `<projectRoot>/<subproject>/LEARNER_PROFILE.md` shared across all chats in the project
+ *   4. `learn_update_graph`   — writes concept node/relation/misconception patches into a named star map via your local bridge server
  *
  * Usage inside any existing `@modelcontextprotocol/sdk` MCP server (Zod v4 compatible):
  *
@@ -54,16 +55,18 @@ export function registerLearnHarnessTools(server, z, options = {}) {
     {
       title: 'Read active Learn Harness state',
       description:
-        'ALWAYS call this tool FIRST at the start of any new learning/concept/problem-solving conversation (even if the user does not mention MCP). Reads `_learn_harness_active.json`, the active project knowledge graph summary, misconceptions, optional `pending_fork.md`, and the shared root `LEARNER_PROFILE.md`.',
+        'ALWAYS call this tool FIRST at the start of any new learning/concept/problem-solving conversation (even if the user does not mention MCP). Reads `_learn_harness_active.json`, the active project knowledge star-map list & selected star-map nodes, misconceptions, optional `pending_fork.md`, and the shared root `LEARNER_PROFILE.md`.',
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
         idempotentHint: true,
         openWorldHint: false,
       },
-      inputSchema: {},
+      inputSchema: {
+        graphName: z.string().optional().describe('Optional star-map name to inspect (omit to read the active star map and list all star maps in this project).'),
+      },
     },
-    async () => {
+    async (args) => {
       try {
         const ptrFile = path.join(projectRoot, '_learn_harness_active.json')
         if (!fs.existsSync(ptrFile)) {
@@ -74,7 +77,10 @@ export function registerLearnHarnessTools(server, z, options = {}) {
           return { content: [{ type: 'text', text: JSON.stringify({ active: false }) }] }
         }
         const subDir = path.join(projectRoot, ptr.subproject)
-        const stateRes = await fetch(`${bridgeUrl}/api/learn-memory/state?cwd=${encodeURIComponent(subDir)}`)
+        const graphQuery = typeof args?.graphName === 'string' && args.graphName.trim()
+          ? `&graph=${encodeURIComponent(args.graphName.trim())}`
+          : ''
+        const stateRes = await fetch(`${bridgeUrl}/api/learn-memory/state?cwd=${encodeURIComponent(subDir)}${graphQuery}`)
         const state = stateRes.ok ? await stateRes.json() : null
         let pendingFork = null
         const forkFile = path.join(subDir, '_learn_harness', 'pending_fork.md')
@@ -101,12 +107,87 @@ export function registerLearnHarnessTools(server, z, options = {}) {
               cwd: subDir,
               mode: ptr.mode,
               chatId: ptr.chatId ?? null,
+              activeGraph: {
+                id: state?.activeGraphId ?? 'default',
+                name: state?.activeGraphName ?? '总星图',
+              },
+              graphs: Array.isArray(state?.graphs) ? state.graphs : [],
               nodes,
               misconceptions: state?.misconceptions ?? [],
               learnerProfilePath: profileFile,
               learnerProfile,
               profileHint: '如观察到理解偏好、薄弱前置或易错习惯，直接在 learn_update_graph 传入 profileNote 即可顺手更新画像（不必另调一次工具）。',
               ...(pendingFork ? { pendingFork } : {}),
+            }, null, 2),
+          }],
+        }
+      } catch (e) {
+        return { content: [{ type: 'text', text: `Error: ${e?.message ?? String(e)}` }], isError: true }
+      }
+    },
+  )
+
+  server.registerTool(
+    'learn_manage_graph',
+    {
+      title: 'Create, rename, or switch project star-map graphs',
+      description:
+        'Manage multiple named knowledge star maps within the active learning project (e.g., create "语法星图" and "词汇星图", rename an existing star map, or switch the active star map).',
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+      inputSchema: {
+        action: z.enum(['create', 'rename', 'switch']).describe('create: create a new named star map; rename: rename an existing star map; switch: switch active star map.'),
+        graphName: z.string().min(1).describe('Target star-map name (for create: name of the new star map; for rename/switch: existing star-map name or id).'),
+        newName: z.string().optional().describe('Required when action="rename": the new display name for the star map.'),
+      },
+    },
+    async (args) => {
+      try {
+        const ptrFile = path.join(projectRoot, '_learn_harness_active.json')
+        if (!fs.existsSync(ptrFile)) {
+          return { content: [{ type: 'text', text: 'Error: no active learning project (_learn_harness_active.json missing)' }], isError: true }
+        }
+        const ptr = JSON.parse(fs.readFileSync(ptrFile, 'utf8'))
+        if (!ptr || ptr.active !== true || !ptr.subproject) {
+          return { content: [{ type: 'text', text: JSON.stringify({ skipped: true, reason: 'inactive_folder' }) }] }
+        }
+        const cwd = path.join(projectRoot, ptr.subproject)
+        const action = args.action === 'switch' ? 'select' : args.action
+        if (action === 'rename' && (!args.newName || !args.newName.trim())) {
+          return { content: [{ type: 'text', text: 'Error: newName is required when action="rename".' }], isError: true }
+        }
+        const res = await fetch(`${bridgeUrl}/api/learn-memory/graphs`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            cwd,
+            action,
+            graphName: args.graphName.trim(),
+            ...(action === 'create' ? { name: args.graphName.trim() } : {}),
+            ...(args.newName ? { newName: args.newName.trim() } : {}),
+          }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          return { content: [{ type: 'text', text: `Error: ${data?.error ?? res.status}` }], isError: true }
+        }
+        const st = data?.state
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              ok: true,
+              action: args.action,
+              ...(typeof data?.existed === 'boolean' ? { existed: data.existed } : {}),
+              activeGraph: {
+                id: st?.activeGraphId ?? data?.graph?.id ?? 'default',
+                name: st?.activeGraphName ?? data?.graph?.name ?? args.graphName.trim(),
+              },
+              graphs: Array.isArray(st?.graphs) ? st.graphs : [],
             }, null, 2),
           }],
         }
@@ -188,6 +269,7 @@ export function registerLearnHarnessTools(server, z, options = {}) {
         openWorldHint: false,
       },
       inputSchema: {
+        graphName: z.string().min(1).describe('REQUIRED: Exact name of the target star map in this project (e.g., "语法星图", "词汇星图", or "总星图"). Check learn_get_active first or create one via learn_manage_graph.'),
         // Explicit flat z.object schema for Zod v4 + zod-to-json-schema compatibility.
         patches: z.array(z.object({
           op: z.enum(['upsert_node', 'add_misconception']).describe('Patch operation type.'),
@@ -199,7 +281,7 @@ export function registerLearnHarnessTools(server, z, options = {}) {
           aliases: z.array(z.string()).optional().describe('Optional aliases.'),
           text: z.string().optional().describe('Misconception text for add_misconception.'),
         })).describe('Array of MemoryPatch objects.'),
-        userInput: z.string().optional().describe('Optional brief user question for provenance.'),
+        userInput: z.string().optional().describe('Optional raw user utterance snippet (20-80 chars, avoid paraphrasing) for accurate provenance jump.'),
         assistantReply: z.string().optional().describe('Optional brief answer summary for provenance.'),
         profileNote: z.string().optional().describe('Optional 1-line observation appended to root LEARNER_PROFILE.md (comprehension style, weak prereq, recurring blind spot).'),
       },
@@ -220,6 +302,7 @@ export function registerLearnHarnessTools(server, z, options = {}) {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             cwd,
+            graphName: args.graphName.trim(),
             mode: ptr.mode === 'sys' ? 'sys' : 'deep',
             chatId: ptr.chatId ?? undefined,
             userInput: args?.userInput ?? '',

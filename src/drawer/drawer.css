@@ -259,6 +259,46 @@
   cursor: pointer;
 }
 
+.lh-graph-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  background: #111214;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex: none;
+}
+
+.lh-graph-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #0b0b0c;
+  color: #e6e8eb;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 15px;
+  outline: none;
+  cursor: pointer;
+}
+
+.lh-graph-select:focus {
+  border-color: rgba(96, 165, 250, 0.55);
+}
+
+.lh-graph-editor {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  background: #131418;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex: none;
+}
+
 .lh-action-bar {
   display: flex;
   align-items: center;

@@ -1,5 +1,25 @@
 # Changelog
 
+## v3.2.0 — 2026-12-29
+
+### ✨ 新增与体验升级
+- **单项目多星图管理（`mcp-tools/learn-mcp-tools.mjs`、`src/drawer/DrawerApp.tsx`、`src/drawer/drawer.css`）**：
+  - 新增 `learn_manage_graph` 工具（支持 `create` / `rename` / `switch` 同一项目下的多张独立知识星图，如 `语法星图`、`词汇星图`）；
+  - `learn_update_graph` 改为必填 `graphName`，确保节点精准写入指定星图；`learn_get_active` 支持按 `graphName` 查询并返回 `activeGraph` 与 `graphs[]`；
+  - 右侧抽屉顶部新增星图切换栏，支持下拉切换、行内 `+ 新建` 与 `改名`。
+- **`d3-force` 3.0 星图物理与 Obsidian「力场」面板（`src/drawer/LearnGraph.tsx`）**：
+  - 重写为零依赖 `d3-force` 3.0 等价数学模型（叶序初始分布、反比平方斥力、按度数加权的 `forceLink`、`forceCollide`、`forceX/Y` 向心力与 `alpha` 降温）；
+  - 右上角新增默认折叠的「力场」弹出面板，提供向心力、排斥力、链接力、链接距离 4 个实时滑块、「拖动后固定节点」开关（默认关闭，右键解除固定）及「重置力场与位置」。
+
+### 🐞 修复
+- **MCP 时间线 24px 精确对齐修复（`src/mcpActivity.ts`）**：
+  - 移除会误杀外层 `has-thoughts` 响应容器的 `[class*="thought"]` 选择器，改为精准 `isInsideThoughts()` 判断并按优先级逐个查找回退容器；
+  - 改为测量 `<p>` / 标题等内容盒 `getContentBox()`（兼容 Gemini 在 `<p>` 上施加的左右 `24px` 内边距），在出字前继承上一轮缩进，并在首段挂载同一帧锁定（`lockedOnLiveTextBlock`）；`ResizeObserver` 同时监听当前父容器以响应左侧栏折展。
+- **公式复制彻底去弹窗（`src/mathCopy.ts`）**：
+  - 移除浮动 `#lh-math-copy-btn` 与所有「复制公式 / 已复制 ✓」胶囊；行间与行内公式统一悬停蓝框、单击复制 LaTeX 后平滑过渡为淡绿描边（`900ms`），并补充 `math-block` / `math-inline` 标签匹配与 `WeakMap` 防闪烁计时。
+
+---
+
 ## v3.1.0 — 2026-12-27
 
 ### ✨ 新增与体验升级
