@@ -61,7 +61,7 @@ export type BridgeMessage =
   | { type: 'SAVE_FOLDERS'; store: FolderStore }
   | { type: 'UPDATE_CHAT_TITLES'; patches: Record<string, { title: string; url: string }> }
   | { type: 'ASSIGN_CHAT'; chatId: string; folderId: string | null; title?: string; url?: string }
-  | { type: 'CHAT_SWITCHED'; chatId: string | null; title?: string; url?: string }
+  | { type: 'CHAT_SWITCHED'; chatId: string | null; title?: string; url?: string; pendingFolderId?: string | null; hasPendingFork?: boolean }
   | { type: 'FOLDER_NEW_CHAT'; folderId: string }
   | { type: 'LOCK_CHAT_MODE'; chatId: string; mode: LearnMode; title?: string; url?: string }
   | { type: 'ACTIVE_MODE_CHANGED'; mode: LearnMode; locked: boolean }

@@ -13,7 +13,8 @@ import folderCss from './sidebarFolders.css'
 const STYLE_ID = 'lh-folders-style'
 const ROOT_ID = 'lh-folders-root'
 const POPUP_ID = 'lh-folder-popup'
-const PENDING_KEY = 'lh_pending_new_chat_folder'
+export const PENDING_FOLDER_KEY = 'lh_pending_new_chat_folder'
+export const PENDING_FOLDER_LEARN_KEY = 'lh_pending_new_chat_learn'
 const KNOWN_CHATS_KEY = 'lh_known_chats_snapshot'
 const MIN_SIDEBAR_WIDTH = 200
 
@@ -66,16 +67,18 @@ function collectVisibleHistoryIds(): string[] {
 }
 
 function readPendingFolderId(): string | null {
-  try { return sessionStorage.getItem(PENDING_KEY) || null } catch { return null }
+  try { return sessionStorage.getItem(PENDING_FOLDER_KEY) || null } catch { return null }
 }
 
-function writePendingFolderId(folderId: string | null): void {
+function writePendingFolderId(folderId: string | null, enableLearn = true): void {
   try {
     if (folderId) {
-      sessionStorage.setItem(PENDING_KEY, folderId)
+      sessionStorage.setItem(PENDING_FOLDER_KEY, folderId)
+      sessionStorage.setItem(PENDING_FOLDER_LEARN_KEY, enableLearn ? '1' : '0')
       sessionStorage.setItem(KNOWN_CHATS_KEY, JSON.stringify(collectVisibleHistoryIds()))
     } else {
-      sessionStorage.removeItem(PENDING_KEY)
+      sessionStorage.removeItem(PENDING_FOLDER_KEY)
+      sessionStorage.removeItem(PENDING_FOLDER_LEARN_KEY)
       sessionStorage.removeItem(KNOWN_CHATS_KEY)
     }
   } catch { /* ignore storage errors */ }
@@ -442,7 +445,7 @@ export function createSidebarFolders(callbacks: {
         e.stopPropagation()
         pendingFolderId = folder.id
         sawBlankAppPage = true
-        writePendingFolderId(folder.id)
+        writePendingFolderId(folder.id, folder.enableLearn !== false)
         callbacks.onStartNewChatInFolder(folder.id, folder.enableLearn !== false)
         render()
         triggerNativeNewChat()

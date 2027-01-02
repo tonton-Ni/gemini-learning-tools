@@ -96,7 +96,18 @@ export function registerLearnHarnessTools(server, z, options = {}) {
           learnerProfile = fs.readFileSync(profileFile, 'utf8').trim().slice(0, 1500)
         }
         const nodes = Array.isArray(state?.nodes)
-          ? state.nodes.map(n => ({ id: n.id, status: n.status, prereqs: n.prereqs, next: n.next, contrasts: n.contrasts }))
+          ? state.nodes.map(n => {
+              const rawNote = typeof n.note === 'string' ? n.note.trim() : ''
+              const note = rawNote.length > 400 ? `${rawNote.slice(0, 400)}…` : rawNote
+              return {
+                id: n.id,
+                status: n.status,
+                prereqs: n.prereqs,
+                next: n.next,
+                contrasts: n.contrasts,
+                ...(note ? { note } : {}),
+              }
+            })
           : []
         return {
           content: [{
@@ -261,7 +272,7 @@ export function registerLearnHarnessTools(server, z, options = {}) {
     {
       title: 'Update active Learn Harness knowledge graph',
       description:
-        'Persist concept nodes, relations, or misconceptions into `_learn_harness/graph.yaml` via the local bridge server (zero extra API key). Use 2-8 char core Chinese nouns, max 1 relation per field. Mastery rubric: exposed (heard/recite only), familiar (solves with hints), mastered (independent + handles conditions/counterexamples, or properly applied inside a harder concept), fading (shows misconception). Never mark mastered just because user says "懂了".',
+        'Persist concept nodes, node mini-notes, relations, or misconceptions into `_learn_harness/graph.yaml` via the local bridge server (zero extra API key). Use a concise concept name or English word/phrase (<=24 CJK chars or <=40 ASCII chars), max 1 relation per field. Optional `note` saves a concise mini-note (definition, collocation, example sentence, core formula, pitfalls; supports \\n line breaks). Omitting `note` preserves any existing note. Mastery rubric: exposed (heard/recite only), familiar (solves with hints), mastered (independent + handles conditions/counterexamples, or properly applied inside a harder concept), fading (shows misconception). Never mark mastered just because user says "懂了".',
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -273,12 +284,13 @@ export function registerLearnHarnessTools(server, z, options = {}) {
         // Explicit flat z.object schema for Zod v4 + zod-to-json-schema compatibility.
         patches: z.array(z.object({
           op: z.enum(['upsert_node', 'add_misconception']).describe('Patch operation type.'),
-          id: z.string().optional().describe('Concept node id (2-8 char concise noun) for upsert_node.'),
+          id: z.string().optional().describe('Concept node id (concise concept name or English word/phrase, <=24 CJK chars or <=40 ASCII chars) for upsert_node.'),
           status: z.enum(['unseen', 'exposed', 'familiar', 'mastered', 'fading']).optional().describe('Node mastery status.'),
           prereqs: z.array(z.string()).optional().describe('Prerequisite node ids (max 1).'),
           next: z.array(z.string()).optional().describe('Next node ids (max 1).'),
           contrasts: z.array(z.string()).optional().describe('Contrast node ids (max 1).'),
           aliases: z.array(z.string()).optional().describe('Optional aliases.'),
+          note: z.string().optional().describe('Optional concise mini-note/content for this node (e.g., definition, usage, example sentence, core formula, pitfalls; supports \\n line breaks). Omit to preserve existing note; pass empty string to clear.'),
           text: z.string().optional().describe('Misconception text for add_misconception.'),
         })).describe('Array of MemoryPatch objects.'),
         userInput: z.string().optional().describe('Optional raw user utterance snippet (20-80 chars, avoid paraphrasing) for accurate provenance jump.'),

@@ -156,6 +156,52 @@ function findDirectTextBlock(col: HTMLElement, resp: HTMLElement | null): HTMLEl
   return null
 }
 
+const LAST_INSETS_KEY = 'lh_mcp_last_insets'
+
+interface CachedInsets {
+  insetL: number
+  insetR: number
+}
+
+interface ReferenceBox {
+  box: ContentBox
+  alreadyInset: boolean
+}
+
+function loadCachedInsets(): CachedInsets | null {
+  try {
+    const raw = sessionStorage.getItem(LAST_INSETS_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<CachedInsets>
+    if (
+      typeof parsed?.insetL === 'number' && Number.isFinite(parsed.insetL) && parsed.insetL >= 0 && parsed.insetL <= 200
+      && typeof parsed?.insetR === 'number' && Number.isFinite(parsed.insetR) && parsed.insetR >= 0 && parsed.insetR <= 200
+    ) {
+      return { insetL: Math.round(parsed.insetL), insetR: Math.round(parsed.insetR) }
+    }
+  } catch { /* ignore */ }
+  return null
+}
+
+let lastKnownInsets: CachedInsets | null = loadCachedInsets()
+
+function saveCachedInsets(insetL: number, insetR: number): void {
+  const next = { insetL: Math.max(0, Math.round(insetL)), insetR: Math.max(0, Math.round(insetR)) }
+  if (lastKnownInsets && lastKnownInsets.insetL === next.insetL && lastKnownInsets.insetR === next.insetR) return
+  lastKnownInsets = next
+  try { sessionStorage.setItem(LAST_INSETS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+}
+
+function getFallbackInsets(resp: HTMLElement | null, parentWidth: number): CachedInsets {
+  const maxInset = Math.max(0, Math.round(parentWidth * 0.35))
+  const base = lastKnownInsets
+    ?? (resp?.classList.contains('enable-lr26-response-chrome-updates') ? { insetL: 24, insetR: 24 } : { insetL: 0, insetR: 0 })
+  return {
+    insetL: Math.min(Math.max(0, base.insetL), maxInset),
+    insetR: Math.min(Math.max(0, base.insetR), maxInset),
+  }
+}
+
 function measureColumnInsets(
   col: HTMLElement | null,
   parentBox: ContentBox,
@@ -172,7 +218,10 @@ function measureColumnInsets(
       if (blkBox.width > 40) {
         const rawL = Math.round(blkBox.left - parentBox.left)
         const rawR = Math.round(parentBox.right - blkBox.right)
-        return { insetL: clamp(rawL), insetR: clamp(rawR), fromLiveBlock: true }
+        const insetL = clamp(rawL)
+        const insetR = clamp(rawR)
+        saveCachedInsets(insetL, insetR)
+        return { insetL, insetR, fromLiveBlock: true }
       }
     }
   }
@@ -193,7 +242,9 @@ function measureColumnInsets(
     }
   }
 
-  return { insetL: 0, insetR: 0, fromLiveBlock: false }
+  const lastResp = allResps[allResps.length - 1] ?? null
+  const fb = getFallbackInsets(lastResp, parentBox.width)
+  return { insetL: fb.insetL, insetR: fb.insetR, fromLiveBlock: false }
 }
 
 function findResponseMarkdownCol(resp: HTMLElement): HTMLElement | null {
@@ -233,13 +284,19 @@ function findMountTarget(): MountTarget | null {
 
   const col = findResponseMarkdownCol(lastResp)
   if (col) {
-    const p = col.parentElement
-    if (p && p !== lastResp && isVerticalBlock(p)) {
-      const parentBox = getContentBox(p)
-      const colBox = getContentBox(col)
-      if (Math.abs(parentBox.left - colBox.left) <= 2 && Math.abs(parentBox.width - colBox.width) <= 2) {
-        return { parent: p, before: col, isTextColumn: true, textCol: col }
+    const colBox = getContentBox(col)
+    let child: HTMLElement = col
+    let p = col.parentElement
+    for (let depth = 0; depth < 4 && p && p !== lastResp; depth += 1) {
+      if (isVerticalBlock(p)) {
+        const parentBox = getContentBox(p)
+        if (Math.abs(parentBox.left - colBox.left) <= 2 && Math.abs(parentBox.width - colBox.width) <= 2) {
+          return { parent: p, before: child, isTextColumn: true, textCol: col }
+        }
+        break
       }
+      child = p
+      p = p.parentElement
     }
     return { parent: col, before: col.firstChild, isTextColumn: true, textCol: col }
   }
@@ -258,7 +315,7 @@ function findMountTarget(): MountTarget | null {
   return { parent: lastResp, before: lastResp.firstChild, isTextColumn: false, textCol: null }
 }
 
-function findReferenceTextBox(allResps: HTMLElement[], targetParent: HTMLElement): ContentBox | null {
+function findReferenceTextBox(allResps: HTMLElement[], targetParent: HTMLElement): ReferenceBox | null {
   const parentBox = getContentBox(targetParent)
   for (let i = allResps.length - 2; i >= 0; i -= 1) {
     const prevResp = allResps[i]
@@ -270,33 +327,45 @@ function findReferenceTextBox(allResps: HTMLElement[], targetParent: HTMLElement
     if (blk) {
       const blkBox = getContentBox(blk)
       if (blkBox.width > 40 && (blkBox.left - colBox.left > 1 || colBox.right - blkBox.right > 1)) {
-        return blkBox
+        return { box: blkBox, alreadyInset: true }
       }
     }
-    return colBox
+    return { box: colBox, alreadyInset: false }
   }
   const lastResp = allResps[allResps.length - 1]
   if (lastResp) {
-    for (const sel of ['model-thoughts', '.response-content', 'message-content'] as const) {
+    for (const sel of [
+      'model-thoughts',
+      '.response-content',
+      'message-content',
+      '.response-container-content',
+      '.presented-response-container',
+      '.response-container',
+    ] as const) {
       const el = lastResp.querySelector<HTMLElement>(sel)
       if (!el || el.closest(`#${CARD_ID}`)) continue
       const box = getContentBox(el)
-      if (box.width > 120 && box.width < parentBox.width - 4) return box
+      if (box.width > 120 && box.width < parentBox.width - 4) {
+        return { box, alreadyInset: false }
+      }
     }
   }
-  // Turn-1 fallback when targetParent spans the full viewport.
-  const queries = document.querySelectorAll<HTMLElement>('user-query')
-  const lastQuery = queries[queries.length - 1]
-  if (lastQuery) {
-    const box = getContentBox(lastQuery)
-    if (box.width > 280 && box.width < parentBox.width - 20) return box
+  // Turn-1 page-level centered column fallback when targetParent spans the full viewport.
+  for (const sel of ['.conversation-container', 'user-query'] as const) {
+    const nodes = document.querySelectorAll<HTMLElement>(sel)
+    const el = nodes[nodes.length - 1]
+    if (!el) continue
+    const box = getContentBox(el)
+    if (box.width > 280 && box.width < parentBox.width - 20) {
+      return { box, alreadyInset: false }
+    }
   }
-  for (const sel of ['input-area-v2', '.input-area-container', '.input-area'] as const) {
+  for (const sel of ['.text-input-field', 'fieldset', '.input-area-container', 'input-area-v2', '.input-area'] as const) {
     const el = document.querySelector<HTMLElement>(sel)
     if (!el) continue
     const r = el.getBoundingClientRect()
     if (r.width > 280 && r.width < parentBox.width - 20) {
-      return { left: r.left, right: r.right, width: r.width }
+      return { box: { left: r.left, right: r.right, width: r.width }, alreadyInset: true }
     }
   }
   return null
@@ -344,38 +413,47 @@ export function initMcpActivityTimeline(): void {
     const allResps = Array.from(document.querySelectorAll<HTMLElement>('model-response, [data-message-author-role="model"]'))
     const parentBox = getContentBox(target.parent)
 
+    const setStyle = (prop: 'alignSelf' | 'justifySelf' | 'width' | 'maxWidth' | 'marginLeft' | 'marginRight', val: string): void => {
+      if (card.style[prop] !== val) card.style[prop] = val
+    }
+
     if (target.isTextColumn) {
       const insets = measureColumnInsets(target.textCol, parentBox, allResps)
       lockedOnLiveTextBlock = insets.fromLiveBlock
-      card.style.alignSelf = 'stretch'
-      card.style.justifySelf = 'stretch'
-      card.style.width = 'auto'
-      card.style.maxWidth = '100%'
-      card.style.marginLeft = `${insets.insetL}px`
-      card.style.marginRight = `${insets.insetR}px`
+      setStyle('alignSelf', 'stretch')
+      setStyle('justifySelf', 'stretch')
+      setStyle('width', 'auto')
+      setStyle('maxWidth', '100%')
+      setStyle('marginLeft', `${insets.insetL}px`)
+      setStyle('marginRight', `${insets.insetR}px`)
       return
     }
 
     lockedOnLiveTextBlock = false
     // Outer fallback: align strictly against content-box coordinates of the reference text column.
-    const refBox = findReferenceTextBox(allResps, target.parent)
-    if (refBox && refBox.width > 40 && parentBox.width > 40) {
-      const leftOffset = Math.max(0, Math.round(refBox.left - parentBox.left))
+    const lastResp = allResps[allResps.length - 1] ?? null
+    const ref = findReferenceTextBox(allResps, target.parent)
+    if (ref && ref.box.width > 40 && parentBox.width > 40) {
+      const fb = ref.alreadyInset ? { insetL: 0, insetR: 0 } : getFallbackInsets(lastResp, ref.box.width)
+      const effLeft = ref.box.left + fb.insetL
+      const effWidth = Math.max(40, ref.box.width - fb.insetL - fb.insetR)
+      const leftOffset = Math.max(0, Math.round(effLeft - parentBox.left))
       const maxAvail = Math.max(40, Math.round(parentBox.width - leftOffset))
-      const colWidth = Math.min(Math.round(refBox.width), maxAvail)
-      card.style.alignSelf = 'flex-start'
-      card.style.justifySelf = 'start'
-      card.style.marginLeft = `${leftOffset}px`
-      card.style.marginRight = '0px'
-      card.style.width = `${colWidth}px`
-      card.style.maxWidth = '100%'
+      const colWidth = Math.min(Math.round(effWidth), maxAvail)
+      setStyle('alignSelf', 'flex-start')
+      setStyle('justifySelf', 'start')
+      setStyle('marginLeft', `${leftOffset}px`)
+      setStyle('marginRight', '0px')
+      setStyle('width', `${colWidth}px`)
+      setStyle('maxWidth', '100%')
     } else {
-      card.style.alignSelf = 'stretch'
-      card.style.justifySelf = 'stretch'
-      card.style.marginLeft = '0px'
-      card.style.marginRight = '0px'
-      card.style.width = 'auto'
-      card.style.maxWidth = '100%'
+      const fb = getFallbackInsets(lastResp, parentBox.width)
+      setStyle('alignSelf', 'stretch')
+      setStyle('justifySelf', 'stretch')
+      setStyle('marginLeft', `${fb.insetL}px`)
+      setStyle('marginRight', `${fb.insetR}px`)
+      setStyle('width', 'auto')
+      setStyle('maxWidth', '100%')
     }
   }
 
@@ -491,7 +569,9 @@ export function initMcpActivityTimeline(): void {
   }
 
   const poll = async (): Promise<void> => {
-    const active = isGenerating() || document.body.innerText.includes('正在连接 Gemini Local Mcp')
+    const resps = document.querySelectorAll('model-response, [data-message-author-role="model"]')
+    const lastRespText = resps[resps.length - 1]?.textContent ?? ''
+    const active = isGenerating() || lastRespText.includes('正在连接 Gemini Local Mcp')
     if (active && sessionStartMs === 0) {
       sessionStartMs = Date.now()
       collapsed = false
@@ -542,19 +622,33 @@ export function initMcpActivityTimeline(): void {
   }
   window.addEventListener('resize', scheduleAlignSync)
   window.addEventListener('lh-drawer-layout', trackTransitionAlignment)
-  const domMo = new MutationObserver(() => {
+  const hasModelResponseMutation = (list: MutationRecord[]): boolean => {
+    for (const m of list) {
+      for (const n of m.addedNodes) {
+        if (n instanceof Element && (n.matches('model-response, [data-message-author-role="model"]') || n.querySelector('model-response, [data-message-author-role="model"]'))) {
+          return true
+        }
+      }
+      for (const n of m.removedNodes) {
+        if (n instanceof Element && (n.matches('model-response, [data-message-author-role="model"]') || n.querySelector('model-response, [data-message-author-role="model"]'))) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  const domMo = new MutationObserver((mutations) => {
     const card = document.getElementById(CARD_ID)
     if (!card) {
       if (hasVisibleItems()) scheduleRenderSync()
       return
     }
-    const target = findMountTarget()
-    if (!target) return
-    const wrongParent = card.parentElement !== target.parent
-    const wrongOrder = target.before !== null && target.before !== card && target.before.parentNode === target.parent && card.nextSibling !== target.before
-    if (wrongParent || wrongOrder || !target.isTextColumn || !lockedOnLiveTextBlock) {
-      scheduleAlignSync()
+    if (card.isConnected && lockedOnLiveTextBlock && card.parentElement && !card.parentElement.matches('.markdown-main-panel, .markdown')) {
+      const parentMutated = mutations.some(m => m.target === card.parentElement)
+      if (!parentMutated && !hasModelResponseMutation(mutations)) return
     }
+    scheduleAlignSync()
   })
   domMo.observe(document.documentElement, { childList: true, subtree: true })
 

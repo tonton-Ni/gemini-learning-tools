@@ -205,11 +205,27 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       }
       case 'CHAT_SWITCHED': {
         const store = await loadFolderStore()
-        const enableLearn = isLearnEnabledForChat(store, msg.chatId)
-        const inLearningFolder = msg.chatId !== null && store.folders.some(
-          f => f.enableLearn !== false && f.chatIds.includes(msg.chatId as string),
-        )
-        const boundCwd = findBoundCwdForChat(store, msg.chatId)
+        let enableLearn: boolean
+        let inLearningFolder: boolean
+        let boundCwd: string | null
+        if (msg.chatId === null) {
+          if (msg.pendingFolderId) {
+            const pf = store.folders.find(f => f.id === msg.pendingFolderId)
+            enableLearn = pf ? pf.enableLearn !== false : false
+            inLearningFolder = enableLearn
+            boundCwd = enableLearn && pf?.boundCwd?.trim() ? pf.boundCwd.trim() : null
+          } else {
+            enableLearn = msg.hasPendingFork === true
+            inLearningFolder = enableLearn
+            boundCwd = null
+          }
+        } else {
+          enableLearn = isLearnEnabledForChat(store, msg.chatId)
+          inLearningFolder = store.folders.some(
+            f => f.enableLearn !== false && f.chatIds.includes(msg.chatId as string),
+          )
+          boundCwd = findBoundCwdForChat(store, msg.chatId)
+        }
         const lockedMode = msg.chatId ? store.chatIndex[msg.chatId]?.mode : undefined
         const curSettings = await getSettings()
         const patch: Partial<BridgeSettings> = {}

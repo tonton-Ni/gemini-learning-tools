@@ -1,6 +1,6 @@
 {
   "name": "gemini-learn-bridge",
-  "version": "3.2.0",
+  "version": "4.0.0",
   "description": "Zero-injection Chrome MV3 extension + 4 MCP tools that connect gemini.google.com to a local learning knowledge graph, conversation folders, and provenance drawer.",
   "license": "LicenseRef-MITNC-1.0",
   "type": "module",

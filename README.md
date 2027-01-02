@@ -1,4 +1,4 @@
-# Gemini Learn Bridge (`gemini-learning-tools` v3.2.0)
+# Gemini Learn Bridge (`gemini-learning-tools` v4.0.0)
 
 > A **zero-injection** Chrome Manifest V3 extension + four minimal MCP tools that turn `gemini.google.com` into a local-first learning workspace using your existing Gemini web quota.
 >
@@ -9,19 +9,21 @@
 
 ---
 
-## ✨ What's New in v3.2.0 / v3.2.0 更新亮点
+## ✨ What's New in v4.0.0 / v4.0.0 更新亮点
 
 See [CHANGELOG.md](CHANGELOG.md) for the full changelog.
 完整更新日志见 [CHANGELOG.md](CHANGELOG.md)。
 
-- **Multi-graph star maps per project** (`mcp-tools/learn-mcp-tools.mjs`, `src/drawer/DrawerApp.tsx`, `src/drawer/drawer.css`) — adds `learn_manage_graph` (`create` / `rename` / `switch`), requires `graphName` on `learn_update_graph`, returns `activeGraph` + `graphs[]` on `learn_get_active`, and adds a drawer switcher bar with inline `+ 新建` / `改名`.
-  **单项目多星图管理**（`mcp-tools/learn-mcp-tools.mjs`、`src/drawer/DrawerApp.tsx`、`src/drawer/drawer.css`）——新增 `learn_manage_graph`（新建/改名/切换），`learn_update_graph` 必填 `graphName`，`learn_get_active` 返回星图列表，并在抽屉顶部提供切换与行内 `+ 新建` / `改名`。
-- **`d3-force` 3.0 physics & Obsidian `力场` popover** (`src/drawer/LearnGraph.tsx`) — rewrites the graph engine with zero-dependency `d3-force` 3.0 math (phyllotaxis seed, `forceManyBody`, degree-biased `forceLink`, `forceCollide`, `forceX/Y`) and adds a collapsed top-right `力场` panel with 4 live sliders, optional drag-to-pin, and reset.
-  **`d3-force` 3.0 物理与 Obsidian「力场」面板**（`src/drawer/LearnGraph.tsx`）——采用零依赖 `d3-force` 3.0 等价算法，右上角新增默认折叠的「力场」面板（向心力/排斥力/链接力/链接距离、拖动固定开关与重置）。
-- **MCP timeline 24px content-box alignment fix** (`src/mcpActivity.ts`) — replaces `[class*="thought"]` with precise `isInsideThoughts()` checks, searches fallback containers sequentially, measures `<p>` content-box insets (honoring Gemini's `24px` side padding), locks on the first live paragraph frame, and observes the mounted parent container.
-  **MCP 时间线 24px 精确对齐修复**（`src/mcpActivity.ts`）——移除会误杀 `has-thoughts` 响应的宽泛选择器，顺序查回退容器，按 `<p>` 内容盒计算左右 `24px` 内边距并在首段挂载同一帧锁定，同时监听父容器应对左侧栏折展。
-- **Zero-pill blue-to-green math copy** (`src/mathCopy.ts`) — removes floating `复制公式` / `已复制 ✓` pills across both block and inline formulas; hover highlights blue and click copies LaTeX while smoothly turning green for `900ms`.
-  **公式复制彻底去弹窗**（`src/mathCopy.ts`）——行间与行内公式均不再弹出「复制公式 / 已复制 ✓」胶囊，悬停蓝框、单击复制 LaTeX 后平滑过渡为淡绿描边 `900ms`。
+- **Node mini-notes (`note`) end-to-end** (`src/drawer/DrawerApp.tsx`, `src/drawer/drawer.css`, `mcp-tools/learn-mcp-tools.mjs`) — adds a fixed-height (`96px`) scrollable mini-note panel directly below the selected node bar, with inline editing (`Ctrl+Enter` to save) and MCP read/write support via `learn_get_active` / `learn_update_graph`.
+  **节点小笔记（`note`）全链路**（`src/drawer/DrawerApp.tsx`、`src/drawer/drawer.css`、`mcp-tools/learn-mcp-tools.mjs`）——在抽屉选中节点栏下方新增固定高度 `96px` 可滚动小笔记区，支持双击/按钮编辑（`Ctrl+Enter` 保存）以及通过 `learn_get_active` / `learn_update_graph` 读写。
+- **Batch adaptive quiz cards & per-response unified submit** (`src/askCard.ts`, `src/adapter.ts`, `src/content.ts`) — supports single, batch `{instruction, questions}`, and top-level JSON array quizzes in compact cards, measures real text pixel width via Canvas `measureText` to auto-select `1×4` / `1×3` / `2+2` / `2+1` / `3+2` / `1col` layouts (with `@container` fallbacks), and uses pre-select + per-card `提交` / `修改` that sends once all cards in a reply are submitted.
+  **批量自适应问答卡片与同回答统一提交**（`src/askCard.ts`、`src/adapter.ts`、`src/content.ts`）——支持单题、批量对象与顶层 JSON 数组紧凑单框渲染，使用 Canvas `measureText` 实测宽度自动排布 `1×4` / `1×3` / `2+2` / `2+1` / `3+2` / `1col`（附 `@container` 窄屏降列），全卡支持预选 + 各自「提交」/「修改」，本回答全部提交后自动汇总发送。
+- **Strict non-learning folder isolation & hidden Turn-1 hint** (`src/promptInject.ts`, `src/sidebarFolders.ts`, `src/background.ts`, `src/content.ts`, `src/jumpToEvidence.ts`) — prevents `Deep / Sys` from leaking into non-learning folder new chats, and prepends a DOM-hidden, provenance-stripped first-turn MCP/Skill reminder only on blank learning-graph chats.
+  **普通分类严格隔离与学习首轮隐藏引导**（`src/promptInject.ts`、`src/sidebarFolders.ts`、`src/background.ts`、`src/content.ts`、`src/jumpToEvidence.ts`）——杜绝 `Deep / Sys` 串入普通分类新建对话，并在学习星图空白首轮静默附带页面隐藏且溯源自动剥离的 MCP/Skill 引导。
+- **Flicker-free MCP timeline & Turn-1 alignment** (`src/mcpActivity.ts`, `src/content.ts`) — mounts `#lh-mcp-timeline` outside Angular's live streaming `.markdown-main-panel`, pauses non-essential DOM upgrades while streaming, and caches column insets (`24px` default fallback) to align brand-new Turn-1 calls before text renders.
+  **MCP 时间线防流式闪烁与首轮对齐**（`src/mcpActivity.ts`、`src/content.ts`）——将时间线挂载点外移脱离 Angular 流式重绘区、流式期间暂停非必要扫描，并缓存列内边距（默认 `24px` 回退）解决新建首轮未出字时的错位。
+- **Expanded MCP node ID limits** (`mcp-tools/learn-mcp-tools.mjs`) — allows up to 24 CJK chars or 40 ASCII chars for English words and phrases.
+  **放宽 MCP 节点命名上限**（`mcp-tools/learn-mcp-tools.mjs`）——支持最多 24 中文字或 40 英文字符，更好适配英文词汇与短语星图。
 
 ---
 
@@ -33,8 +35,10 @@ See [CHANGELOG.md](CHANGELOG.md) for the full changelog.
   **同项目共享 `LEARNER_PROFILE.md`**——同一学科下所有对话共享基础水平、理解偏好、薄弱前置与近期观察日志。
 - **Built-in `chem` SVG molecular renderer** (`src/chemRenderer.ts`) — replaces Gemini `<code-block>` wrappers with textbook-style dark SVG cards.
   **内置化学结构式 SVG 渲染器**（`src/chemRenderer.ts`）——整块替换代码块，输出教材级暗黑 SVG 分子结构卡片。
-- **Vertical `A/B/C/D` ask cards** — clean dark option cards with **`我明白，跳过`** (no ugly `JSON / Tree / Copy` chrome).
-  **竖排 `A/B/C/D` 提问卡片**——整块替换原生代码块壳，自带 **`我明白，跳过`** 按钮。
+- **Adaptive batch quiz cards** (`src/askCard.ts`) — compact single/multi-question cards with shared instruction headers, pixel-width auto grids (`1×4` / `1×3` / `2+2` / `2+1` / `1col`), pre-select + per-card `提交` / `我明白，跳过`, and automatic unified send once all cards in a reply are submitted.
+  **自适应批量提问卡片**（`src/askCard.ts`）——紧凑单题/多题卡片支持共同说明栏、实测宽度自动排布（`1×4` / `1×3` / `2+2` / `2+1` / `1col`）、预选与各自「提交」/「我明白，跳过」，本轮全部提交后自动汇总发送。
+- **Node mini-notes (`note`)** (`src/drawer/DrawerApp.tsx`, `src/drawer/drawer.css`) — fixed-height (`96px`) scrollable mini-note area per knowledge node, editable inline or updated via MCP.
+  **节点小笔记（`note`）**（`src/drawer/DrawerApp.tsx`、`src/drawer/drawer.css`）——每个知识节点配备固定高度 `96px` 可滚动小笔记区，支持抽屉内手动编辑与 MCP 同步写入。
 - **Borderless Shadow DOM right drawer** — pushes page width cleanly (no Chrome Side Panel border), draggable `280–560px`, toggled by **`Left Alt`** / `Alt+G` / `Esc`.
   **无边框 Shadow DOM 右侧抽屉**——默认推开压缩主对话宽度，支持 `280–560px` 拖拽调宽，**`Left Alt`** / `Alt+G` / `Esc` 快捷收放。
 - **Left-sidebar conversation folders** — native `36px` / `14px` pill rows, `enableLearn` toggle, per-folder `+` new chat with locked `Deep / Sys` mode, and JSON backup import/export.
@@ -47,7 +51,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the full changelog.
 ## Architecture / 架构
 
 ```text
-gemini.google.com (Chrome MV3 extension v3.2.0)
+gemini.google.com (Chrome MV3 extension v4.0.0)
   ├── Zero text modification in chat input / bubbles
   ├── Renders ask cards (+ skip), chem SVG, math copy, `考考我`, live MCP timeline
   ├── Writes local pointer: <workspaceRoot>/_learn_harness_active.json
@@ -95,8 +99,8 @@ Restart your MCP server and reconnect it inside Gemini web settings.
 
 ### 3. Recommended 3-layer setup / 推荐三层配置
 
-Keep **Saved Info** short as a router, and split teaching rules into focused single-purpose Skills (`learn-tutor`, `learn-quiz`, `learn-graph`, `gemini-chem`).
-在「已保存信息」中只放简短总路由，把教学规则拆分为 4 个单职责 Skill（`learn-tutor`、`learn-quiz`、`learn-graph`、`gemini-chem`）。
+Keep **Saved Info** short as a router, and split teaching rules into focused single-purpose Skills (`learn-tutor`, `learn-quiz`, `learn-graph`, `gemini-chem`, `learn-canvas`).
+在「已保存信息」中只放简短总路由，把教学规则拆分为 5 个单职责 Skill（`learn-tutor`、`learn-quiz`、`learn-graph`、`gemini-chem`、`learn-canvas`）。
 
 ```text
 我用本地 MCP（learn_get_active / learn_manage_graph / learn_update_graph / learn_update_profile）记录各科进度。讨论学习问题时先读取当前状态、模式（deep 或 sys）与已有星图列表；若 active 为 false 按普通闲聊处理。辅导节奏按 learn-tutor，出题按 learn-quiz，图谱与画像按 learn-graph，讲化学结构时用 gemini-chem，需要写内嵌交互 Canvas/SVG/HTML 演示时按 learn-canvas。

@@ -4,6 +4,7 @@
  * full reloads, lazy-loaded upper history, and MCP-summarized snippets).
  */
 import { extractChatId } from './adapter.ts'
+import { stripInjectedPrefix } from './promptInject.ts'
 
 export const PENDING_JUMP_KEY = 'lh_pending_jump'
 const JUMP_STYLE_ID = 'lh-jump-highlight-style'
@@ -59,7 +60,7 @@ function clearPendingJump(): void {
 }
 
 function cleanText(raw: string): string {
-  let s = raw
+  let s = stripInjectedPrefix(raw.replace(/^\s*(?:你说|You said)\s*/i, ''))
     .replace(/[₀-₉⁰-⁹]/g, ch => SUB_SUP_MAP[ch] ?? ch)
     .replace(/\s+/g, ' ')
     .trim()

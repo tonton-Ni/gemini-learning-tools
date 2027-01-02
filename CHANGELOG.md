@@ -1,5 +1,28 @@
 # Changelog
 
+## v4.0.0 — 2027-01-02
+
+### ✨ 新增与体验升级
+- **节点小笔记（`note`）全链路（`src/drawer/DrawerApp.tsx`、`src/drawer/drawer.css`、`mcp-tools/learn-mcp-tools.mjs`）**：
+  - 抽屉选中节点操作栏下方新增固定高度 `96px` 可滚动小笔记区，支持双击或点击 `+ 添加` / `编辑` 手动维护（`Ctrl+Enter` 保存、`Esc` 取消，切节点自动退出编辑）；
+  - `learn_get_active` 返回节点时附带 `note`（超 400 字截断），`learn_update_graph` 的 `upsert_node` 新增可选 `note` 字段（支持 `\n` 换行，省略保留已有笔记，传空串清空）。
+- **批量问答卡片、实测宽度自适应排版与同回答统一提交（`src/askCard.ts`、`src/adapter.ts`、`src/content.ts`）**：
+  - 支持单题、多题批量对象 `{instruction, questions}` 及顶层 JSON 数组 `[...]`，拆分共同说明栏与题干（`____` 自动渲染下划线填空），并安全剥离误带的 `A:`/`B.` 等前缀；
+  - 改为通过 Canvas `measureText` 实测像素宽度（无 DOM 环境回退比例字符权重）对比实际卡片内宽自动排布 `1×4` / `1×3` / `2+2` / `2+1` / `1×2` / `3+2` / `3列` / `1col`（配合 `@container` 窄屏自动降列），全面收紧竖向间距实现高密度紧凑单框；
+  - 单题与多题均改为**预选态 + 各自「提交」/「跳过」**，同一条回答含多个 JSON 卡片时在发送前可点击「修改」撤回重选，等本回答全部卡片提交/跳过后自动汇总一次性发送；「考考我」按钮同步改为请求 1 组诊断题（1～4 道）。
+- **MCP 节点命名上限放宽（`mcp-tools/learn-mcp-tools.mjs`）**：
+  - 支持最多 24 中文字或 40 英文字符，更好适配英文词汇与短语星图。
+
+### 🐞 修复
+- **学习对话首轮隐藏引导与普通分类严格隔离（`src/promptInject.ts`、`src/sidebarFolders.ts`、`src/background.ts`、`src/content.ts`、`src/jumpToEvidence.ts`）**：
+  - 修复从 `Deep` 会话切换到普通分类 `+` 新建对话时误显 `Deep/Sys` 的串扰；
+  - 在学习星图空白首轮静默附带单行 MCP / Skill 引导提示，在页面用户气泡 DOM 中自动隐藏，并在溯源采集与跳转匹配中彻底剥离。
+- **MCP 时间线防流式闪烁与新建首轮精准对齐（`src/mcpActivity.ts`、`src/content.ts`）**：
+  - 将 `#lh-mcp-timeline` 挂载点外移至 `div.container`，脱离 Angular 流式重绘的 `.markdown-main-panel`；`MutationObserver` 改为 rAF 合批并增加流式生成期间暂停非必要卡片/DOM 扫描；
+  - 新增 `lh_mcp_last_insets` 会话缓存与 `enable-lr26-response-chrome-updates` 的 `24px` 默认内边距回退，修复新建首轮调用 `learn_get_active` 时尚未出字导致的错位。
+
+---
+
 ## v3.2.0 — 2026-12-29
 
 ### ✨ 新增与体验升级

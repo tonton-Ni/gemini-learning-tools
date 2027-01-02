@@ -12,6 +12,7 @@ type NodeStatus = LearnGraphNode['status']
 
 interface LearnNode extends LearnGraphNode {
   readonly modes: readonly LearnMode[]
+  readonly note?: string
 }
 interface ChallengeState {
   readonly challenge_id: string
@@ -93,6 +94,9 @@ export function DrawerApp({
   const [selectedGraphId, setSelectedGraphId] = useState<string | null>(null)
   const [graphEditor, setGraphEditor] = useState<{ mode: 'create' | 'rename'; value: string } | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [editingNote, setEditingNote] = useState(false)
+  const [noteDraft, setNoteDraft] = useState('')
+  const [savingNote, setSavingNote] = useState(false)
   const [evidences, setEvidences] = useState<readonly EvidenceItem[]>([])
   const [expandedTurn, setExpandedTurn] = useState<string | null>(null)
   const [offline, setOffline] = useState(false)
@@ -288,6 +292,12 @@ export function DrawerApp({
   const challenge = snap?.challenge ?? null
   const activeCwd = settings.cwd.trim() || snap?.cwd || ''
   const activeGraphId = selectedGraphId ?? snap?.activeGraphId ?? 'default'
+  const focusNode = focusId ? modeNodes.find(n => n.id === focusId) : undefined
+  const focusNote = focusNode?.note?.trim() ?? ''
+
+  useEffect(() => {
+    setEditingNote(false)
+  }, [focusId, activeGraphId, activeCwd])
   const graphsList: readonly GraphSummary[] = snap?.graphs && snap.graphs.length > 0
     ? snap.graphs
     : [{ id: activeGraphId, name: snap?.activeGraphName ?? '总星图', nodeCount: modeNodes.length }]
@@ -396,6 +406,28 @@ export function DrawerApp({
       return
     }
     showToast('该节点尚未落盘，先提问学习后再改色')
+  }
+
+  const saveNodeNote = async (nodeId: string, nextNote: string) => {
+    if (savingNote) return
+    setSavingNote(true)
+    try {
+      const next = await callApi('/api/learn-memory/note', 'POST', {
+        cwd: activeCwd,
+        graph: activeGraphId,
+        nodeId,
+        note: nextNote,
+      })
+      if (next) {
+        setSnap(next)
+        setEditingNote(false)
+        showToast('已保存小笔记')
+      } else {
+        showToast('保存失败，请确认本地服务已重启')
+      }
+    } finally {
+      setSavingNote(false)
+    }
   }
 
   const openNewWithMemory = async () => {
@@ -630,6 +662,79 @@ export function DrawerApp({
                   </>
                 )
               })()}
+            </div>
+          )}
+
+          {modeNodes.length > 0 && focusId !== null && (
+            <div className="lh-node-note">
+              <div className="lh-note-head">
+                <span>小笔记</span>
+                <span className="lh-action-btns">
+                  {editingNote ? (
+                    <>
+                      <button
+                        type="button"
+                        className="lh-ghost"
+                        style={{ color: '#93c5fd' }}
+                        disabled={savingNote}
+                        onClick={() => { void saveNodeNote(focusId, noteDraft) }}
+                      >
+                        保存
+                      </button>
+                      <button
+                        type="button"
+                        className="lh-ghost"
+                        disabled={savingNote}
+                        onClick={() => { setEditingNote(false) }}
+                      >
+                        取消
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="lh-ghost"
+                      onClick={() => {
+                        setNoteDraft(focusNote)
+                        setEditingNote(true)
+                      }}
+                    >
+                      {focusNote ? '编辑' : '+ 添加'}
+                    </button>
+                  )}
+                </span>
+              </div>
+              {editingNote ? (
+                <textarea
+                  className="lh-note-textarea"
+                  autoFocus
+                  placeholder="记录词义、搭配、例句、公式或易错点…（Ctrl+Enter 保存）"
+                  value={noteDraft}
+                  onChange={(e) => { setNoteDraft(e.target.value) }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                      e.preventDefault()
+                      void saveNodeNote(focusId, noteDraft)
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault()
+                      setEditingNote(false)
+                    }
+                  }}
+                />
+              ) : (
+                <div
+                  className="lh-note-body"
+                  title="双击编辑小笔记"
+                  onDoubleClick={() => {
+                    setNoteDraft(focusNote)
+                    setEditingNote(true)
+                  }}
+                >
+                  {focusNote ? focusNote : (
+                    <span className="lh-note-empty">暂无小笔记，可由 Gemini 写入或点右上角添加</span>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

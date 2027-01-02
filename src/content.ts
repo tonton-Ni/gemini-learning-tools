@@ -12,19 +12,21 @@ import {
   findSendButton,
   isBlankAppPath,
   isGenerating,
+  readInputText,
   readLatestTurn,
   submitMessage,
   syncQuizButton,
   upgradeAskCards,
   writeInputText,
 } from './adapter.ts'
-import { createSidebarFolders } from './sidebarFolders.ts'
+import { createSidebarFolders, PENDING_FOLDER_KEY, PENDING_FOLDER_LEARN_KEY } from './sidebarFolders.ts'
 import { createDrawerController } from './drawer/mount.tsx'
 import { createModePicker } from './modePicker.ts'
 import { upgradeChemCards } from './chemRenderer.ts'
 import { consumePendingJump } from './jumpToEvidence.ts'
 import { initMathCopy } from './mathCopy.ts'
 import { initMcpActivityTimeline } from './mcpActivity.ts'
+import { hasInjectedPrefix, hideInjectedPrefixesInDom, prependFirstTurnPrefix } from './promptInject.ts'
 import type { FolderStore } from './folders.ts'
 import type { BridgeMessage, LearnMode, PendingFork } from './types.ts'
 
@@ -150,11 +152,60 @@ const modePicker = createModePicker((nextMode) => {
   syncActivePointer()
 })
 
-const PENDING_FOLDER_KEY = 'lh_pending_new_chat_folder'
+let isInjectingSend = false
 
 function hasPendingLearningContext(): boolean {
   if (pendingFork) return true
-  try { return Boolean(sessionStorage.getItem(PENDING_FOLDER_KEY)) } catch { return false }
+  try {
+    const folderId = sessionStorage.getItem(PENDING_FOLDER_KEY)
+    const learnFlag = sessionStorage.getItem(PENDING_FOLDER_LEARN_KEY)
+    return Boolean(folderId) && learnFlag !== '0'
+  } catch {
+    return false
+  }
+}
+
+function shouldInjectFirstTurnPrefix(): boolean {
+  return isBlankAppPath() && countRenderedMessages() === 0 && activeLearnState.enabled && hasPendingLearningContext()
+}
+
+function tryInjectAndSend(input: HTMLElement): boolean {
+  const raw = readInputText(input)
+  if (!raw || hasInjectedPrefix(raw)) return false
+  isInjectingSend = true
+  const prevOpacity = input.style.opacity
+  input.style.opacity = '0'
+  try {
+    writeInputText(input, prependFirstTurnPrefix(raw, activeMode))
+    onUserSendTriggered()
+  } catch {
+    input.style.opacity = prevOpacity
+    isInjectingSend = false
+    return false
+  }
+  const triggerSend = (allowEnterFallback: boolean): void => {
+    const btn = findSendButton()
+    if (btn && !btn.disabled) {
+      btn.click()
+      return
+    }
+    if (allowEnterFallback) {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    }
+  }
+  window.setTimeout(() => {
+    const btn = findSendButton()
+    if (btn && !btn.disabled) {
+      btn.click()
+    } else {
+      window.setTimeout(() => { triggerSend(true) }, 55)
+    }
+  }, 35)
+  window.setTimeout(() => {
+    input.style.opacity = prevOpacity
+    isInjectingSend = false
+  }, 180)
+  return true
 }
 
 function syncModePickerVisibility(): void {
@@ -175,8 +226,11 @@ const foldersUi = createSidebarFolders({
     url: meta?.url,
   }) as Promise<FolderStore>,
   onStartNewChatInFolder: (folderId, enableLearn) => {
+    isModeLocked = false
+    pendingPersistMode = null
     activeLearnState.enabled = enableLearn
     inLearningFolder = enableLearn
+    if (!enableLearn) modePicker.remove()
     drawer.setLearnEnabled(enableLearn)
     syncModePickerVisibility()
     syncActivePointer()
@@ -229,7 +283,10 @@ function handleForkNewChat(fork: PendingFork): void {
     drawer.setMode(fork.suggestedMode, false)
   }
   if (fork.folderId) {
-    try { sessionStorage.setItem('lh_pending_new_chat_folder', fork.folderId) } catch { /* ignore */ }
+    try {
+      sessionStorage.setItem(PENDING_FOLDER_KEY, fork.folderId)
+      sessionStorage.setItem(PENDING_FOLDER_LEARN_KEY, '1')
+    } catch { /* ignore */ }
   }
   const newChatBtn = document.querySelector<HTMLElement>(
     'button[aria-label*="New chat" i], button[aria-label*="新对话"], button[aria-label*="发起新对话"], a[href="/app"], a[href$="/app"]',
@@ -246,9 +303,8 @@ const drawer = createDrawerController({
 })
 
 function onUserSendTriggered(): void {
-  // ZERO text modification: let Gemini send the exact user text untouched.
-  // Silently refresh `_learn_harness_active.json` and lock mode on blank new chat.
-  if (!isModeLocked && isBlankAppPath()) {
+  // Silently refresh `_learn_harness_active.json` and lock mode only for learning-context new chats.
+  if (!isModeLocked && isBlankAppPath() && activeLearnState.enabled && hasPendingLearningContext()) {
     isModeLocked = true
     activeMode = draftMode
     pendingPersistMode = activeMode
@@ -290,22 +346,35 @@ function checkChatRouteChanged(): void {
     safeSend({ type: 'LOCK_CHAT_MODE', chatId, mode: locked, title, url: location.href })
   }
 
+  let pendingFolderId: string | null = null
+  if (chatId === null) {
+    try { pendingFolderId = sessionStorage.getItem(PENDING_FOLDER_KEY) || null } catch { pendingFolderId = null }
+  }
+
   void (chrome.runtime.sendMessage({
     type: 'CHAT_SWITCHED',
     chatId,
     url: location.href,
     title: (document.title || '').replace(/\s*-\s*Gemini.*$/i, '').trim(),
+    ...(chatId === null ? { pendingFolderId, hasPendingFork: Boolean(pendingFork) } : {}),
   }) as Promise<{ enableLearn?: boolean; lockedMode?: LearnMode; cwd?: string } | undefined>)
     .then((res) => {
       const r = res as { enableLearn?: boolean; inLearningFolder?: boolean; lockedMode?: LearnMode; cwd?: string } | undefined
-      if (typeof r?.inLearningFolder === 'boolean') {
-        inLearningFolder = r.inLearningFolder
-      } else if (chatId === null) {
+      if (chatId === null && !hasPendingLearningContext()) {
+        activeLearnState.enabled = false
         inLearningFolder = false
-      }
-      if (typeof r?.enableLearn === 'boolean') {
-        activeLearnState.enabled = r.enableLearn
-        drawer.setLearnEnabled(r.enableLearn)
+        modePicker.remove()
+        drawer.setLearnEnabled(false)
+      } else {
+        if (typeof r?.inLearningFolder === 'boolean') {
+          inLearningFolder = r.inLearningFolder
+        } else if (chatId === null) {
+          inLearningFolder = false
+        }
+        if (typeof r?.enableLearn === 'boolean') {
+          activeLearnState.enabled = r.enableLearn
+          drawer.setLearnEnabled(r.enableLearn)
+        }
       }
       if (r?.cwd) activeLearnState.cwd = r.cwd
       if (chatId !== null && r?.lockedMode) {
@@ -319,7 +388,7 @@ function checkChatRouteChanged(): void {
       syncModePickerVisibility()
       syncActivePointer()
       syncQuizButton(inLearningFolder && activeLearnState.enabled && extractChatId(location.pathname) !== null, () => {
-        submitMessage('考考我：请按「learn-quiz」Skill 的规则，围绕刚才学完的这个阶段出一道最能诊断盲区的核心题。')
+        submitMessage('考考我：请按「learn-quiz」Skill 的规则，围绕刚才学完的内容出 1 组诊断题（1～4 道，视知识点数量而定）。')
       })
     })
     .catch(() => {})
@@ -381,13 +450,32 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     const input = findInput()
-    if (input && input.contains(e.target as Node)) onUserSendTriggered()
+    if (input && input.contains(e.target as Node)) {
+      if (!isInjectingSend && shouldInjectFirstTurnPrefix() && tryInjectAndSend(input)) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        e.stopPropagation()
+        return
+      }
+      if (!isInjectingSend) onUserSendTriggered()
+    }
   }
 }, true)
 
 document.addEventListener('click', (e) => {
   const btn = findSendButton()
-  if (btn && btn.contains(e.target as Node)) onUserSendTriggered()
+  if (btn && btn.contains(e.target as Node)) {
+    if (!isInjectingSend && shouldInjectFirstTurnPrefix()) {
+      const input = findInput()
+      if (input && tryInjectAndSend(input)) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        e.stopPropagation()
+        return
+      }
+    }
+    if (!isInjectingSend) onUserSendTriggered()
+  }
 }, true)
 
 function scheduleAfterTurnCheck(): void {
@@ -428,22 +516,26 @@ const observer = new MutationObserver((mutations) => {
   const hasExternal = mutations.some((m) => {
     if (m.target === document.documentElement && m.type === 'attributes') return false
     const el = m.target instanceof Element ? m.target : m.target.parentElement
-    return !el || (!el.closest('#lh-mode-picker') && !el.closest('#lh-drawer-host') && !el.closest('#lh-folders-root') && !el.closest('#lh-fork-banner') && !el.closest('[data-lh-chem="1"]') && !el.closest('[data-lh-ask="1"]') && !el.closest('#lh-quiz-btn-wrap') && !el.closest('#lh-mcp-timeline'))
+    return !el || (!el.closest('#lh-mode-picker') && !el.closest('#lh-drawer-host') && !el.closest('#lh-folders-root') && !el.closest('#lh-fork-banner') && !el.closest('[data-lh-chem="1"]') && !el.closest('[data-lh-ask="1"]') && !el.closest('#lh-quiz-btn-wrap') && !el.closest('#lh-mcp-timeline') && !el.closest('[data-lh-hidden-inject="1"]') && !el.closest('.lh-hidden-inject-line'))
   })
   if (!hasExternal || observerRaf) return
   observerRaf = true
   requestAnimationFrame(() => {
     observerRaf = false
-    upgradeAskCards((option) => { submitMessage(option) })
-    upgradeChemCards()
+    const generating = isGenerating()
+    if (!generating) {
+      hideInjectedPrefixesInDom()
+      upgradeAskCards((option) => { submitMessage(option) })
+      upgradeChemCards()
+      foldersUi.mountAndSync()
+      drawer.ensureMounted()
+      consumePendingJump()
+    }
     syncQuizButton(inLearningFolder && activeLearnState.enabled && extractChatId(location.pathname) !== null, () => {
-      submitMessage('考考我：请按「learn-quiz」Skill 的规则，围绕刚才学完的这个阶段出一道最能诊断盲区的核心题。')
+      submitMessage('考考我：请按「learn-quiz」Skill 的规则，围绕刚才学完的内容出 1 组诊断题（1～4 道，视知识点数量而定）。')
     })
     renderForkBanner()
-    foldersUi.mountAndSync()
-    drawer.ensureMounted()
     checkChatRouteChanged()
-    consumePendingJump()
     scheduleAfterTurnCheck()
   })
 })
@@ -453,8 +545,10 @@ foldersUi.mountAndSync()
 drawer.ensureMounted()
 initMathCopy()
 initMcpActivityTimeline()
+hideInjectedPrefixesInDom()
 checkChatRouteChanged()
 setInterval(() => {
+  hideInjectedPrefixesInDom()
   checkChatRouteChanged()
   consumePendingJump()
 }, 800)

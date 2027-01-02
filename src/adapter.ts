@@ -1,7 +1,14 @@
 /**
  * Minimal, pure DOM adapter for gemini.google.com.
- * ZERO prompt text modification, ZERO bubble text stripping/truncation, ZERO lh-lookup relays.
  */
+import { stripInjectedPrefix } from './promptInject.ts'
+export {
+  upgradeAskCards,
+  type AskPayload,
+  type AskQuestionItem,
+  type NormalizedAskGroup,
+  type OptionLayout,
+} from './askCard.ts'
 const STOP_RE = /stop|cancel|停止|中止|中断|停止回答|停止生成/i
 const SEND_RE = /send|submit|发送|提交/i
 const ATTACH_RE = /attach|upload|add files|open upload|上传|添加|附件/i
@@ -12,8 +19,6 @@ const BLANK_APP_PATH_RE = /^(?:\/u\/\d+)?\/app\/?$/
 export function isBlankAppPath(pathname: string = location.pathname): boolean {
   return BLANK_APP_PATH_RE.test(pathname)
 }
-
-export interface AskPayload { question: string; options: string[] }
 
 /** Count rendered user/model message bubbles on the page (0 means blank new chat). */
 export function countRenderedMessages(): number {
@@ -134,71 +139,12 @@ export function readLatestTurn(): { userInput: string; assistantReply: string } 
   if (!lastResp) return null
   const assistantReply = (lastResp.innerText || lastResp.textContent || '').trim()
   if (!assistantReply) return null
-  const userInput = (queries.at(-1)?.innerText ?? queries.at(-1)?.textContent ?? '').trim()
+  const userInput = stripInjectedPrefix((queries.at(-1)?.innerText ?? queries.at(-1)?.textContent ?? '').trim())
   return { userInput, assistantReply }
 }
 
-const ASK_STYLE_ID = 'lh-ask-card-style'
-const ASK_CARD_CSS = `
-.lh-ask-card {
-  margin: 10px 0; padding: 14px 16px; border-radius: 14px;
-  background: #17191d; border: 1px solid rgba(255,255,255,0.10);
-  box-shadow: 0 2px 10px rgba(0,0,0,0.22);
-  color: #e3e3e3;
-  font: 14px/1.5 "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
-  box-sizing: border-box;
-}
-.lh-ask-q {
-  margin: 0 0 12px; font-size: 14.5px; font-weight: 500; line-height: 1.55; color: #f1f3f4;
-}
-.lh-ask-opts {
-  display: flex; flex-direction: column; gap: 8px;
-}
-.lh-ask-opt {
-  display: flex; align-items: flex-start; gap: 10px; width: 100%; box-sizing: border-box;
-  padding: 10px 12px; border-radius: 10px; text-align: left;
-  border: 1px solid rgba(255,255,255,0.09);
-  background: rgba(255,255,255,0.035); color: #e3e3e3;
-  font: inherit; font-size: 13.5px; line-height: 1.48; cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-.lh-ask-opt:hover:not(:disabled) {
-  background: rgba(138,180,248,0.12); border-color: rgba(138,180,248,0.45); color: #ffffff;
-}
-.lh-ask-opt:disabled { cursor: default; opacity: 0.62; }
-.lh-ask-opt.lh-selected {
-  opacity: 1 !important;
-  background: rgba(138,180,248,0.18); border-color: rgba(138,180,248,0.68); color: #ffffff;
-}
-.lh-ask-key {
-  flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 6px;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: 11px; font-weight: 600; color: #9aa0a6; background: rgba(255,255,255,0.07);
-  transition: background 140ms ease, color 140ms ease;
-}
-.lh-ask-opt:hover:not(:disabled) .lh-ask-key,
-.lh-ask-opt.lh-selected .lh-ask-key {
-  background: #8ab4f8; color: #0f172a;
-}
-.lh-ask-text { flex: 1 1 auto; min-width: 0; white-space: normal; word-break: break-word; }
-.lh-ask-footer {
-  display: flex; justify-content: flex-end; margin-top: 10px;
-}
-.lh-ask-skip {
-  padding: 5px 11px; border-radius: 999px;
-  border: 1px solid rgba(255,255,255,0.12);
-  background: transparent; color: #9aa0a6;
-  font: inherit; font-size: 12px; cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-.lh-ask-skip:hover:not(:disabled) {
-  background: rgba(255,255,255,0.07); color: #e3e3e3; border-color: rgba(255,255,255,0.24);
-}
-.lh-ask-skip:disabled { cursor: default; opacity: 0.5; }
-.lh-ask-skip.lh-selected {
-  opacity: 1 !important; color: #d3e3fd; border-color: rgba(138,180,248,0.45);
-  background: rgba(138,180,248,0.12);
-}
+const QUIZ_BTN_STYLE_ID = 'lh-quiz-btn-style'
+const QUIZ_BTN_CSS = `
 #lh-quiz-btn-wrap {
   display: inline-flex; align-items: center; flex: none; margin-left: 4px; vertical-align: middle;
 }
@@ -219,81 +165,12 @@ const ASK_CARD_CSS = `
 }
 `
 
-function ensureAskCardStyle(): void {
-  if (document.getElementById(ASK_STYLE_ID)) return
+function ensureQuizBtnStyle(): void {
+  if (document.getElementById(QUIZ_BTN_STYLE_ID)) return
   const style = document.createElement('style')
-  style.id = ASK_STYLE_ID
-  style.textContent = ASK_CARD_CSS
+  style.id = QUIZ_BTN_STYLE_ID
+  style.textContent = QUIZ_BTN_CSS
   document.documentElement.appendChild(style)
-}
-
-/** Upgrade `lh-ask` / `{"question":...,"options":[...]}` JSON code blocks into native-looking vertical option cards. */
-export function upgradeAskCards(onPick: (option: string) => void): void {
-  const candidates = document.querySelectorAll<HTMLElement>('pre code, code.language-lh-ask, pre')
-  for (const el of candidates) {
-    // Replace the entire Gemini <code-block> wrapper (including JSON / Tree / copy header bar).
-    const host = (el.closest('code-block, .code-block') as HTMLElement | null)
-      ?? el.closest('pre')
-      ?? el
-    if (host.dataset.lhAsk === '1' || host.closest('#lh-folders-root')) continue
-    const raw = (el.textContent ?? '').trim().replace(/^\s*\{\s*"question"/, '{"question"')
-    if (!raw.startsWith('{"question":') && !el.classList.contains('language-lh-ask')) continue
-    if (!raw.includes('"options"')) continue
-    try {
-      const obj = JSON.parse(raw) as Partial<AskPayload>
-      if (typeof obj.question !== 'string' || !Array.isArray(obj.options)) continue
-      const options = obj.options.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-      if (options.length === 0) continue
-      ensureAskCardStyle()
-      host.dataset.lhAsk = '1'
-      const card = document.createElement('div')
-      card.className = 'lh-ask-card'
-      card.dataset.lhAsk = '1'
-      const title = document.createElement('div')
-      title.className = 'lh-ask-q'
-      title.textContent = obj.question
-      card.appendChild(title)
-      const list = document.createElement('div')
-      list.className = 'lh-ask-opts'
-      const buttons: HTMLButtonElement[] = []
-      options.forEach((opt, idx) => {
-        const btn = document.createElement('button')
-        btn.type = 'button'
-        btn.className = 'lh-ask-opt'
-        const key = document.createElement('span')
-        key.className = 'lh-ask-key'
-        key.textContent = String.fromCharCode(65 + idx)
-        const text = document.createElement('span')
-        text.className = 'lh-ask-text'
-        text.textContent = opt
-        btn.append(key, text)
-        btn.onclick = () => {
-          for (const b of buttons) b.disabled = true
-          btn.classList.add('lh-selected')
-          onPick(opt)
-        }
-        buttons.push(btn)
-        list.appendChild(btn)
-      })
-      card.appendChild(list)
-      const footer = document.createElement('div')
-      footer.className = 'lh-ask-footer'
-      const skipBtn = document.createElement('button')
-      skipBtn.type = 'button'
-      skipBtn.className = 'lh-ask-skip'
-      skipBtn.textContent = '我明白，跳过'
-      skipBtn.onclick = () => {
-        for (const b of buttons) b.disabled = true
-        skipBtn.disabled = true
-        skipBtn.classList.add('lh-selected')
-        onPick('我明白，跳过这题，继续下一步')
-      }
-      buttons.push(skipBtn)
-      footer.appendChild(skipBtn)
-      card.appendChild(footer)
-      host.replaceWith(card)
-    } catch { continue }
-  }
 }
 
 function findActionBarContainer(resp: HTMLElement): { bar: HTMLElement; after: Element | null } | null {
@@ -350,7 +227,7 @@ export function syncQuizButton(enabled: boolean, onQuiz: () => void): void {
     existingWrap?.remove()
     return
   }
-  ensureAskCardStyle()
+  ensureQuizBtnStyle()
   let wrap = existingWrap
   if (!wrap) {
     wrap = document.createElement('div')
